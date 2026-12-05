@@ -1252,7 +1252,7 @@ private fun SchoolFormDialog(
             icons.forEach { item ->
                 FilterChip(
                     selected = icon == item,
-                    onClick = { icon = it },
+                    onClick = { icon = item },
                     label = { Text(item, fontSize = 20.sp) }
                 )
             }

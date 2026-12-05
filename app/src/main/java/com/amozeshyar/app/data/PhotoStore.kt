@@ -29,7 +29,7 @@ object PhotoStore {
             else -> runCatching { Base64.decode(value.substringAfter("base64,"), Base64.DEFAULT) }.getOrNull()
         } ?: return ""
         if (bytes.isEmpty()) return ""
-        return save(context, bytes, namePrefix)
+        return save(context, bytes, namePrefix) ?: ""
     }
 
     fun saveBitmap(context: Context, bitmap: Bitmap, namePrefix: String): String? {
