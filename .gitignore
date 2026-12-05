@@ -89,6 +89,11 @@ lint/tmp/
 # Signing secrets must never be committed
 release.keystore
 release.properties
+*.jks
+*.p12
+license-private.pem
+license-public.pem
 
 # Keep bundled offline dependency archives
 !app/libs/*.aar
+

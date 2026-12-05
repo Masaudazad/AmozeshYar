@@ -1,0 +1,100 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+def props = new Properties()
+def propsFile = rootProject.file('release.properties')
+if (propsFile.exists()) {
+    propsFile.withInputStream { props.load(it) }
+}
+def storePath = System.getenv('RELEASE_STORE_FILE') ?: props.getProperty('storeFile', 'release.keystore')
+def storePassword = System.getenv('RELEASE_STORE_PASSWORD') ?: props.getProperty('storePassword')
+def keyAlias = System.getenv('RELEASE_KEY_ALIAS') ?: props.getProperty('keyAlias')
+def keyPassword = System.getenv('RELEASE_KEY_PASSWORD') ?: props.getProperty('keyPassword')
+def hasReleaseSigning = storePath != null && rootProject.file(storePath).exists() && storePassword != null && keyAlias != null && keyPassword != null
+
+android {
+    namespace 'com.amozeshyar.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.amozeshyar.app'
+        minSdk 24
+        targetSdk 34
+        versionCode 510
+        versionName '5.1.0'
+        vectorDrawables { useSupportLibrary true }
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile rootProject.file(storePath)
+                storePassword storePassword
+                keyAlias keyAlias
+                keyPassword keyPassword
+            }
+        }
+    }
+
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
+
+    composeOptions {
+        kotlinCompilerExtensionVersion '1.5.14'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (hasReleaseSigning) signingConfig signingConfigs.release
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += ['/META-INF/{AL2.0,LGPL2.1}']
+        }
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.4'
+    implementation 'androidx.activity:activity-compose:1.9.1'
+    implementation 'androidx.fragment:fragment-ktx:1.6.2'
+    implementation 'androidx.biometric:biometric:1.1.0'
+
+    implementation platform('androidx.compose:compose-bom:2024.06.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+}

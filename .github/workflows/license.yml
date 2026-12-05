@@ -1,0 +1,69 @@
+name: Generate License
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: 'شناسه دستگاه (۲۴ رقم هگز، خط تیره مجاز است)'
+        required: true
+      days:
+        description: 'مدت اعتبار به روز (0 = همیشگی)'
+        required: true
+        default: '365'
+      name:
+        description: 'نام مالک/مشتری'
+        required: false
+        default: ''
+      role:
+        description: 'نقش (all / teacher / manager)'
+        required: true
+        default: 'all'
+
+permissions:
+  contents: read
+
+jobs:
+  license:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate license
+        env:
+          LICENSE_PRIVATE_KEY: ${{ secrets.LICENSE_PRIVATE_KEY }}
+          DEVICE: ${{ inputs.device }}
+          DAYS: ${{ inputs.days }}
+          NAME: ${{ inputs.name }}
+          ROLE: ${{ inputs.role }}
+        run: |
+          if [ -z "$LICENSE_PRIVATE_KEY" ]; then
+            echo "Missing LICENSE_PRIVATE_KEY secret" >&2
+            exit 1
+          fi
+          java tools/LicenseGen.java --device "$DEVICE" --days "$DAYS" --name "$NAME" --role "$ROLE" > license.txt 2> license-info.txt
+          cat license-info.txt
+          LICENSE="$(cat license.txt)"
+          SAFE_DEVICE="$(echo "$DEVICE" | tr -cd '0-9A-Fa-f')"
+          printf '%s\n' "$LICENSE" > "license-${SAFE_DEVICE}.lic"
+          {
+            echo "## لایسنس صادرشده"
+            echo ""
+            echo '```'
+            echo "$LICENSE"
+            echo '```'
+            echo ""
+            echo "دستگاه: \`$DEVICE\` — نقش: \`$ROLE\` — روز: \`$DAYS\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload license artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: license
+          path: license-*.lic
