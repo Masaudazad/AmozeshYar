@@ -752,6 +752,12 @@ private fun StudentReportScreen(
             }
         }
     }
+    val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            val ok = ReportImage.savePdf(context, uri, report, schoolName, managerName)
+            Toast.makeText(context, if (ok) "کارنامه PDF ذخیره شد" else "خطا در ساخت PDF", Toast.LENGTH_LONG).show()
+        }
+    }
     val maxCourse = report.courses.mapNotNull { it.average }.maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
 
     LazyColumn(
@@ -785,14 +791,39 @@ private fun StudentReportScreen(
             }
         }
         item {
-            Button(
-                onClick = { exportLauncher.launch(ReportImage.fileName(report)) },
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { exportLauncher.launch(ReportImage.fileName(report)) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ذخیره تصویر")
+                }
+                Button(
+                    onClick = { pdfLauncher.launch(ReportImage.pdfFileName(report)) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ذخیره PDF")
+                }
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = {
+                    val ok = ReportImage.sharePdf(context, report, schoolName, managerName)
+                    if (!ok) Toast.makeText(context, "خطا در ارسال PDF", Toast.LENGTH_SHORT).show()
+                },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("خروجی تصویری کارنامه")
+                Text("ارسال PDF برای اولیا")
             }
         }
         item {

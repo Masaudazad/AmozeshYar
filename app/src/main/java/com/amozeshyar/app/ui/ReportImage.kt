@@ -1,6 +1,7 @@
 package com.amozeshyar.app.ui
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,13 +10,19 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import androidx.core.content.FileProvider
 import com.amozeshyar.app.data.StudentReport
 import com.amozeshyar.app.util.Jalali
 import com.amozeshyar.app.util.toFa
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 
 object ReportImage {
     private const val W = 1240
@@ -257,5 +264,50 @@ object ReportImage {
 
     private fun format1(value: Double): String {
         return if (value % 1.0 == 0.0) value.toInt().toString() else String.format("%.1f", value)
+    }
+
+    fun pdfFileName(report: StudentReport): String = fileName(report).removeSuffix(".png") + ".pdf"
+
+    fun savePdf(context: Context, uri: Uri, report: StudentReport, schoolName: String, managerName: String): Boolean {
+        val bytes = pdfBytes(context, report, schoolName, managerName) ?: return false
+        return runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+        }.getOrDefault(false)
+    }
+
+    fun sharePdf(context: Context, report: StudentReport, schoolName: String, managerName: String): Boolean {
+        val bytes = pdfBytes(context, report, schoolName, managerName) ?: return false
+        val dir = File(context.cacheDir, "reports").apply { mkdirs() }
+        val file = File(dir, pdfFileName(report))
+        return runCatching {
+            FileOutputStream(file).use { it.write(bytes) }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "اشتراک کارنامه PDF"))
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun pdfBytes(context: Context, report: StudentReport, schoolName: String, managerName: String): ByteArray? {
+        val bitmap = runCatching { render(context, report, schoolName, managerName) }.getOrNull() ?: return null
+        val document = PdfDocument()
+        return try {
+            val page = document.startPage(
+                PdfDocument.PageInfo.Builder(bitmap.width, bitmap.height, 1).create()
+            )
+            page.canvas.drawBitmap(bitmap, null, RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat()), null)
+            document.finishPage(page)
+            ByteArrayOutputStream().use { out ->
+                document.writeTo(out)
+                out.toByteArray()
+            }
+        } finally {
+            document.close()
+            bitmap.recycle()
+        }
     }
 }

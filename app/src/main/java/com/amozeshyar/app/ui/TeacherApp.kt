@@ -71,6 +71,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -225,7 +226,7 @@ fun TeacherApp(
                 "یک کلاس را برای آزمون و نمره انتخاب کنید"
             },
             onSelect = { id ->
-                classDetailTab = if (currentPicker == "behaviors") 3 else 2
+                classDetailTab = if (currentPicker == "behaviors") 8 else 5
                 openClassId = id
                 pickerMode = null
             },
@@ -1048,12 +1049,15 @@ private fun ClassDetailScreen(
         return
     }
 
-    var tab by remember { mutableStateOf(initialTab.coerceIn(0, 3)) }
+    var tab by remember { mutableStateOf(initialTab.coerceIn(0, 9)) }
     var showStudentDialog by remember { mutableStateOf(false) }
     var editingStudent by remember { mutableStateOf<Student?>(null) }
     var deletingStudent by remember { mutableStateOf<Student?>(null) }
     var showExamDialog by remember { mutableStateOf(false) }
+    var editingExam by remember { mutableStateOf<Exam?>(null) }
     var showBehaviorDialog by remember { mutableStateOf(false) }
+    var attendanceSessionId by remember { mutableStateOf<String?>(null) }
+    var gradesExamId by remember { mutableStateOf<String?>(null) }
 
     BackHandler { onBack() }
 
@@ -1102,8 +1106,11 @@ private fun ClassDetailScreen(
                 .padding(padding)
                 .fillMaxSize()
         ) {
-            TabRow(selectedTabIndex = tab) {
-                val titles = listOf("دانش‌آموزان", "حضور", "نمرات", "رفتار")
+            ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
+                val titles = listOf(
+                    "فراگیران", "گروه‌ها", "جلسات", "حضور و غیاب", "تردد کلاسی",
+                    "دفتر نمره", "آمار", "نوبت‌ها", "رفتار", "آزمون‌ها"
+                )
                 titles.forEachIndexed { index, title ->
                     Tab(
                         selected = tab == index,
@@ -1125,11 +1132,59 @@ private fun ClassDetailScreen(
                     },
                     onDelete = { deletingStudent = it }
                 )
-                1 -> AttendanceTab(store, classroom)
-                2 -> GradesTab(store, classroom, onAddExam = { showExamDialog = true })
-                else -> BehaviorsTab(
+                1 -> GroupsTab(store, classroom)
+                2 -> SessionsTab(store, classroom) { sessionId ->
+                    attendanceSessionId = sessionId
+                    tab = 3
+                }
+                3 -> AttendanceTabV2(
+                    store = store,
+                    classroom = classroom,
+                    initialSessionId = attendanceSessionId,
+                    onOpenSessions = { tab = 2 }
+                )
+                4 -> TardinessTab(store, classroom)
+                5 -> GradesTab(
+                    store = store,
+                    classroom = classroom,
+                    onAddExam = {
+                        editingExam = null
+                        showExamDialog = true
+                    },
+                    initialExamId = gradesExamId
+                )
+                6 -> ClassStatsTab(store, classroom)
+                7 -> TermsTab(store, classroom) { exam ->
+                    gradesExamId = exam.id
+                    tab = 5
+                }
+                8 -> BehaviorsTab(
                     classroom = classroom,
                     onAdd = { showBehaviorDialog = true }
+                )
+                else -> ExamsTab(
+                    store = store,
+                    classroom = classroom,
+                    onAdd = {
+                        editingExam = null
+                        showExamDialog = true
+                    },
+                    onEdit = {
+                        editingExam = it
+                        showExamDialog = true
+                    },
+                    onDelete = { exam ->
+                        store.update { s ->
+                            s.classes.find { it.id == classId }?.let { cc ->
+                                cc.exams.removeAll { it.id == exam.id }
+                                cc.grades.remove(exam.id)
+                            }
+                        }
+                    },
+                    onOpenGrades = { exam ->
+                        gradesExamId = exam.id
+                        tab = 5
+                    }
                 )
             }
         }
@@ -1169,10 +1224,13 @@ private fun ClassDetailScreen(
 
     if (showExamDialog) {
         ExamFormDialog(
+            existing = editingExam,
             onDismiss = { showExamDialog = false },
             onSave = { exam ->
                 store.update { s ->
-                    s.classes.find { it.id == classId }?.exams?.add(exam)
+                    val cc = s.classes.find { it.id == classId } ?: return@update
+                    val index = cc.exams.indexOfFirst { it.id == exam.id }
+                    if (index >= 0) cc.exams[index] = exam else cc.exams.add(exam)
                 }
                 showExamDialog = false
             }
@@ -1385,9 +1443,18 @@ private fun AttendanceTab(store: JsonStore<TeacherState>, classroom: ClassRoom) 
 }
 
 @Composable
-private fun GradesTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onAddExam: () -> Unit) {
+private fun GradesTab(
+    store: JsonStore<TeacherState>,
+    classroom: ClassRoom,
+    onAddExam: () -> Unit,
+    initialExamId: String? = null
+) {
+    val context = LocalContext.current
+    val state = store.value
     val exams = classroom.exams.toList()
-    var selectedExamId by remember(exams) { mutableStateOf(exams.firstOrNull()?.id ?: "") }
+    var selectedExamId by remember(exams.size, initialExamId) {
+        mutableStateOf(initialExamId ?: exams.firstOrNull()?.id ?: "")
+    }
     val exam = exams.find { it.id == selectedExamId } ?: exams.firstOrNull()
     val students = classroom.students.toList()
     val scores = if (exam != null) classroom.grades[exam.id] ?: emptyMap() else emptyMap()
@@ -1424,6 +1491,22 @@ private fun GradesTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onAd
                         Pill("${toFa(filled)} از ${toFa(students.size)} نمره", Color(0xFF0891B2))
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = onAddExam) { Text("آزمون جدید") }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val stats = computeClassStats(classroom, exam.id)
+                            val bitmap = ClassReportImage.renderClass(classReportData(classroom, state, exam.id, stats))
+                            ClassReportImage.shareBitmap(
+                                context,
+                                bitmap,
+                                ClassReportImage.classFileName(classroom.name, exam.title)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("تصویر لیست نمرات این آزمون")
                     }
                 }
             }
@@ -1470,22 +1553,23 @@ private fun formatScore(value: Double): String {
 }
 
 @Composable
-private fun ExamFormDialog(onDismiss: () -> Unit, onSave: (Exam) -> Unit) {
-    var title by remember { mutableStateOf("") }
-    var max by remember { mutableStateOf("20") }
-    var date by remember { mutableStateOf(Jalali.todayIso()) }
+private fun ExamFormDialog(existing: Exam? = null, onDismiss: () -> Unit, onSave: (Exam) -> Unit) {
+    var title by remember { mutableStateOf(existing?.title ?: "") }
+    var max by remember { mutableStateOf(existing?.max?.let { formatScore(it) } ?: "20") }
+    var date by remember { mutableStateOf(existing?.date ?: Jalali.todayIso()) }
+    var term by remember { mutableStateOf(existing?.term ?: "term1") }
 
     FormDialog(
-        title = "آزمون جدید",
+        title = if (existing == null) "آزمون جدید" else "ویرایش آزمون",
         confirmEnabled = title.trim().isNotEmpty(),
         onDismiss = onDismiss,
         onConfirm = {
             onSave(
-                Exam(
-                    id = uid(),
+                (existing ?: Exam(id = uid())).copy(
                     title = title.trim(),
                     max = max.toDoubleOrNull()?.coerceAtLeast(1.0) ?: 20.0,
-                    date = date
+                    date = date,
+                    term = term
                 )
             )
         }
@@ -1495,6 +1579,11 @@ private fun ExamFormDialog(onDismiss: () -> Unit, onSave: (Exam) -> Unit) {
         AppTextField(max, { max = it }, "نمره کل", keyboardType = KeyboardType.Decimal)
         Spacer(Modifier.height(10.dp))
         JalaliDateField("تاریخ آزمون", date, { date = it })
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = term == "term1", onClick = { term = "term1" }, label = { Text("نوبت اول") })
+            FilterChip(selected = term == "term2", onClick = { term = "term2" }, label = { Text("نوبت دوم") })
+        }
     }
 }
 

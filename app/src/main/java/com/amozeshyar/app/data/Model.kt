@@ -32,7 +32,44 @@ data class Behavior(
 data class AttendanceRecord(
     val studentId: String = "",
     val status: String = "present",
-    val date: String = ""
+    val date: String = "",
+    val sessionId: String = "",
+    val note: String = "",
+    val documentPath: String = ""
+)
+
+data class ClassSession(
+    val id: String = "",
+    val title: String = "",
+    val date: String = "",
+    val time: String = "",
+    val note: String = "",
+    val createdAt: Long = 0L
+)
+
+data class StudentGroup(
+    val id: String = "",
+    val name: String = "",
+    val leaderId: String = "",
+    val memberIds: MutableList<String> = mutableListOf(),
+    val topics: MutableList<GroupTopic> = mutableListOf(),
+    val reward: Int = 0,
+    val penalty: Int = 0,
+    val note: String = ""
+)
+
+data class GroupTopic(
+    val id: String = "",
+    val title: String = "",
+    val done: Boolean = false
+)
+
+data class TardinessRecord(
+    val id: String = "",
+    val studentId: String = "",
+    val date: String = "",
+    val minutesLate: Int = 0,
+    val penalty: Double = 0.0
 )
 
 data class ScheduleSlot(
@@ -51,11 +88,16 @@ data class ClassRoom(
     val grade: String = "",
     val teacherName: String = "",
     val icon: String = "📚",
+    val classCode: String = "",
     val students: MutableList<Student> = mutableListOf(),
     val exams: MutableList<Exam> = mutableListOf(),
     val grades: MutableMap<String, MutableMap<String, Double>> = mutableMapOf(),
     val behaviors: MutableList<Behavior> = mutableListOf(),
     val attendance: MutableList<AttendanceRecord> = mutableListOf(),
+    val sessions: MutableList<ClassSession> = mutableListOf(),
+    val groups: MutableList<StudentGroup> = mutableListOf(),
+    val tardiness: MutableList<TardinessRecord> = mutableListOf(),
+    var activeTerm: String = "term1",
     val createdAt: Long = 0L
 )
 
