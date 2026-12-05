@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
@@ -17,7 +19,7 @@ android {
     signingConfigs {
         create("release") {
             val propsFile = rootProject.file("release.properties")
-            val props = java.util.Properties()
+            val props = Properties()
             if (propsFile.exists()) {
                 propsFile.inputStream().use { props.load(it) }
             }
