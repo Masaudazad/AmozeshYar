@@ -56,7 +56,7 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          gradle assembleRelease --no-daemon --stacktrace
+          gradle test assembleRelease --no-daemon --stacktrace
 
       - name: Prepare release files
         run: |
