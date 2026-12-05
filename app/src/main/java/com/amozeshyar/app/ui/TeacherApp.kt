@@ -482,7 +482,6 @@ private fun TeacherDrawer(
                 item { DrawerItem(Icons.Filled.SupportAgent, "پشتیبانی", onSupport) }
                 item { DrawerItem(Icons.Filled.VerifiedUser, "وضعیت فعال‌سازی", onActivation) }
                 item { DrawerItem(Icons.Filled.Lock, "قفل برنامه", onLock) }
-                item { DrawerItem(Icons.Filled.SwapHoriz, "تغییر نقش", onSwitchRole) }
                 item {
                     Text(
                         "آموزشیار • نسخه ۵.۱ Native",
@@ -1938,12 +1937,6 @@ private fun TeacherMore(
                         "قفل برنامه",
                         if (com.amozeshyar.app.license.LockManager.enabled) "فعال" else "غیرفعال",
                         onOpenLock
-                    )
-                    MoreRow(
-                        Icons.Filled.SwapHoriz,
-                        "تغییر نقش",
-                        "بازگشت به انتخاب معلم یا مدیر",
-                        onSwitchRole
                     )
                 }
             }

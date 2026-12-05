@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import com.amozeshyar.app.BuildConfig
 import com.amozeshyar.app.data.JsonStore
 import com.amozeshyar.app.license.LicenseManager
 import com.amozeshyar.app.license.LockManager
@@ -43,7 +44,7 @@ fun AppRoot(activity: FragmentActivity) {
     val tampered = remember { !SecurityCheck.signatureValid(context) }
     val securityWarning = remember { SecurityCheck.warning() }
 
-    var role by rememberSaveable { mutableStateOf<String?>(null) }
+    var role by rememberSaveable { mutableStateOf<String?>(BuildConfig.APP_ROLE) }
     var showActivation by rememberSaveable { mutableStateOf(false) }
     var showLock by rememberSaveable { mutableStateOf(false) }
 
@@ -58,7 +59,6 @@ fun AppRoot(activity: FragmentActivity) {
 
     BackHandler(enabled = showActivation) { showActivation = false }
     BackHandler(enabled = showLock) { showLock = false }
-    BackHandler(enabled = role != null && !showActivation && !showLock) { role = null }
 
     when {
         locked -> LockScreen(
@@ -93,14 +93,14 @@ fun AppRoot(activity: FragmentActivity) {
 
         role == "teacher" -> TeacherApp(
             store = teacherStore,
-            onSwitchRole = { role = null },
+            onSwitchRole = {},
             onOpenActivation = { showActivation = true },
             onOpenLock = { showLock = true }
         )
 
         role == "manager" -> ManagerApp(
             store = managerStore,
-            onSwitchRole = { role = null },
+            onSwitchRole = {},
             onOpenActivation = { showActivation = true },
             onOpenLock = { showLock = true }
         )

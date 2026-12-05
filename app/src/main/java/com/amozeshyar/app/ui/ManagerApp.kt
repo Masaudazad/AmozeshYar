@@ -689,7 +689,6 @@ private fun ManagerMore(
                         if (com.amozeshyar.app.license.LockManager.enabled) "فعال" else "غیرفعال",
                         onOpenLock
                     )
-                    MoreRow(Icons.Filled.SwapHoriz, "تغییر نقش", "بازگشت به انتخاب معلم یا مدیر", onSwitchRole)
                 }
             }
         }
