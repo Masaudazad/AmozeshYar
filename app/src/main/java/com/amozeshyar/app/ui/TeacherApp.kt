@@ -1832,7 +1832,6 @@ private fun ScheduleFormDialog(
 }
 
 @Composable
-@Composable
 private fun TeacherMore(
     store: JsonStore<TeacherState>,
     state: TeacherState,
