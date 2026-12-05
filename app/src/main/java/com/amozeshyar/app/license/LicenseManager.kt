@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.amozeshyar.app.util.Jalali
+import com.google.gson.JsonParser
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,8 +61,28 @@ object LicenseManager {
     private var initialized = false
 
     fun init(context: Context) {
+        migrateOldActivation(context)
         if (!initialized) initialized = true
         refresh(context)
+    }
+
+    private fun migrateOldActivation(context: Context) {
+        if (!SecureStore.get(context, K_LICENSE).isNullOrBlank()) return
+        if (!SecureStore.get(context, K_LEGACY_CODE).isNullOrBlank()) return
+        val prefs = context.getSharedPreferences("dastyar_secure_act_v2", Context.MODE_PRIVATE)
+        val payload = prefs.getString("payload", null) ?: return
+        val sig = prefs.getString("sig", null) ?: return
+        if (LegacyLicense.signature("STORE|$payload") != sig) return
+        val obj = runCatching { JsonParser.parseString(payload).asJsonObject }.getOrNull() ?: return
+        val code = runCatching { obj.get("code")?.asString }.getOrNull().orEmpty().trim().uppercase()
+        if (code.isBlank()) return
+        val activatedAt = runCatching { obj.get("activatedAt")?.asLong }.getOrNull() ?: 0L
+        val now = System.currentTimeMillis()
+        val (activation, _) = LegacyLicense.validate(code, deviceId(context), activatedAt, now)
+        if (activation == null || activation.expiresAt <= now) return
+        SecureStore.put(context, K_LEGACY_CODE, code)
+        SecureStore.put(context, K_LEGACY_ISSUED_AT, activatedAt.toString())
+        SecureStore.put(context, K_LEGACY_NAME, "")
     }
 
     fun deviceId(context: Context): String = LicenseCrypto.deviceId(context)
