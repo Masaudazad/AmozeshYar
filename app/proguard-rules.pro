@@ -22,3 +22,14 @@
 # Release hardening: strip source file/line metadata and obfuscate app classes.
 -renamesourcefileattribute SourceFile
 -keepattributes *Annotation*
+
+# Keep every method exposed to the WebView through addJavascriptInterface.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Keep the concrete bridge class and its public API used by the HTML/JS layer.
+-keep class com.amozeshyar.app.MainActivity$AndroidBridge { *; }
+-keepclassmembers class com.amozeshyar.app.MainActivity$AndroidBridge {
+    public *;
+}
