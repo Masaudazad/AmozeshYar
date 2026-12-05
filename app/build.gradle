@@ -7,10 +7,10 @@ if (propsFile.exists()) {
     propsFile.withInputStream { props.load(it) }
 }
 def storePath = System.getenv('RELEASE_STORE_FILE') ?: props.getProperty('storeFile', 'release.keystore')
-def storePassword = System.getenv('RELEASE_STORE_PASSWORD') ?: props.getProperty('storePassword')
-def keyAlias = System.getenv('RELEASE_KEY_ALIAS') ?: props.getProperty('keyAlias')
-def keyPassword = System.getenv('RELEASE_KEY_PASSWORD') ?: props.getProperty('keyPassword')
-def hasReleaseSigning = storePath != null && rootProject.file(storePath).exists() && storePassword != null && keyAlias != null && keyPassword != null
+def storePass = System.getenv('RELEASE_STORE_PASSWORD') ?: props.getProperty('storePassword')
+def aliasName = System.getenv('RELEASE_KEY_ALIAS') ?: props.getProperty('keyAlias')
+def keyPass = System.getenv('RELEASE_KEY_PASSWORD') ?: props.getProperty('keyPassword')
+def hasReleaseSigning = storePath != null && rootProject.file(storePath).exists() && storePass != null && aliasName != null && keyPass != null
 
 android {
     namespace 'com.amozeshyar.app'
@@ -28,10 +28,10 @@ android {
     signingConfigs {
         release {
             if (hasReleaseSigning) {
-                storeFile rootProject.file(storePath)
-                storePassword storePassword
-                keyAlias keyAlias
-                keyPassword keyPassword
+                storeFile = rootProject.file(storePath)
+                storePassword = storePass
+                keyAlias = aliasName
+                keyPassword = keyPass
             }
         }
     }
