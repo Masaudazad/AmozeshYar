@@ -1,6 +1,7 @@
 package com.amozeshyar.app.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -8,6 +9,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -21,6 +24,23 @@ val Vazir = FontFamily(
     Font(R.font.vazirmatn_regular, FontWeight.Normal),
     Font(R.font.vazirmatn_medium, FontWeight.Medium),
     Font(R.font.vazirmatn_bold, FontWeight.Bold)
+)
+
+data class AccentPreset(
+    val name: String,
+    val light: Color,
+    val dark: Color
+)
+
+val AccentPresets = listOf(
+    AccentPreset("بنفش", Color(0xFF4F46E5), Color(0xFFA5B4FC)),
+    AccentPreset("آبی", Color(0xFF2563EB), Color(0xFF93C5FD)),
+    AccentPreset("فیروزه‌ای", Color(0xFF0D9488), Color(0xFF5EEAD4)),
+    AccentPreset("سبز", Color(0xFF16A34A), Color(0xFF86EFAC)),
+    AccentPreset("نارنجی", Color(0xFFEA580C), Color(0xFFFDBA74)),
+    AccentPreset("قرمز", Color(0xFFDC2626), Color(0xFFFCA5A5)),
+    AccentPreset("صورتی", Color(0xFFDB2777), Color(0xFFF9A8D4)),
+    AccentPreset("خاکستری", Color(0xFF475569), Color(0xFFCBD5E1))
 )
 
 private fun vazirTypography(): Typography {
@@ -98,6 +118,20 @@ private val DarkColors = darkColorScheme(
     onErrorContainer = Color(0xFFFEE2E2)
 )
 
+private fun AccentPreset.scheme(dark: Boolean): ColorScheme {
+    val base = if (dark) DarkColors else LightColors
+    val primary = if (dark) this.dark else this.light
+    val onPrimary = if (primary.luminance() > 0.55f) Color(0xFF111827) else Color.White
+    val container = lerp(base.surface, primary, if (dark) 0.30f else 0.14f)
+    val onContainer = if (dark) base.onSurface else lerp(primary, Color.Black, 0.62f)
+    return base.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = container,
+        onPrimaryContainer = onContainer
+    )
+}
+
 @Composable
 fun AmoozeshyarTheme(content: @Composable () -> Unit) {
     val systemDark = isSystemInDarkTheme()
@@ -106,8 +140,9 @@ fun AmoozeshyarTheme(content: @Composable () -> Unit) {
         2 -> true
         else -> systemDark
     }
+    val accent = AccentPresets[UiPrefs.accent.coerceIn(0, AccentPresets.lastIndex)]
     MaterialTheme(
-        colorScheme = if (dark) DarkColors else LightColors,
+        colorScheme = accent.scheme(dark),
         typography = vazirTypography()
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {

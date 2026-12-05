@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -90,6 +92,8 @@ fun ManagerApp(
     var tab by remember { mutableStateOf(0) }
     var openStudentKey by remember { mutableStateOf<String?>(null) }
     var showProfile by remember { mutableStateOf(false) }
+    var showQuota by remember { mutableStateOf(false) }
+    var overlay by remember { mutableStateOf<String?>(null) }
     val reports = ReportEngine.buildStudentReports(state.imports)
     val openReport = reports.find { it.key == openStudentKey }
 
@@ -137,7 +141,26 @@ fun ManagerApp(
         }
     }
 
-    BackHandler(enabled = openReport != null) { openStudentKey = null }
+    BackHandler(enabled = openReport != null || showQuota || overlay != null) {
+        when {
+            overlay != null -> overlay = null
+            showQuota -> showQuota = false
+            else -> openStudentKey = null
+        }
+    }
+
+    if (overlay == "theme") {
+        ThemeSettingsScreen { overlay = null }
+        return
+    }
+    if (overlay == "about") {
+        AboutDeveloperScreen { overlay = null }
+        return
+    }
+    if (showQuota) {
+        ManagerQuotaScreen(store) { showQuota = false }
+        return
+    }
 
     if (openReport != null) {
         StudentReportScreen(
@@ -190,7 +213,10 @@ fun ManagerApp(
                     onEditProfile = { showProfile = true },
                     onSwitchRole = onSwitchRole,
                     onOpenActivation = onOpenActivation,
-                    onOpenLock = onOpenLock
+                    onOpenLock = onOpenLock,
+                    onOpenQuota = { showQuota = true },
+                    onOpenTheme = { overlay = "theme" },
+                    onOpenAbout = { overlay = "about" }
                 )
             }
         }
@@ -594,7 +620,10 @@ private fun ManagerMore(
     onEditProfile: () -> Unit,
     onSwitchRole: () -> Unit,
     onOpenActivation: () -> Unit,
-    onOpenLock: () -> Unit
+    onOpenLock: () -> Unit,
+    onOpenQuota: () -> Unit,
+    onOpenTheme: () -> Unit,
+    onOpenAbout: () -> Unit
 ) {
     val context = LocalContext.current
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -641,10 +670,13 @@ private fun ManagerMore(
                     MoreRow(Icons.Filled.Email, "پشتیبان مدیریت", "ذخیره داده‌های ایمپورت‌شده به JSON", {
                         exportLauncher.launch("amoozeshyar-manager-backup.json")
                     })
-                    MoreRow(Icons.Filled.Phone, "درباره برنامه", "آموزشیار • نسخه Native 5.1", {
-                        Toast.makeText(context, "آموزشیار — پنل مدیر، کارنامه جامع", Toast.LENGTH_LONG).show()
-                    })
-                    MoreRow(Icons.Filled.Info, "راهنمای کار", "در نسخه استاد پشتیبان بگیرید، سپس اینجا ایمپورت کنید", {})
+                    MoreRow(
+                        Icons.Filled.Key,
+                        "سهمیه و کد استاد",
+                        "صدور کد فعال‌سازی برای دستگاه استاد",
+                        onOpenQuota
+                    )
+                    MoreRow(Icons.Filled.Info, "درباره سازنده", "محمدحسین فهیمی‌آزاد • دبیر شیمی", onOpenAbout)
                     MoreRow(
                         Icons.Filled.VerifiedUser,
                         "وضعیت فعال‌سازی",
@@ -666,18 +698,13 @@ private fun ManagerMore(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("حالت نمایش", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0 to "خودکار", 1 to "روشن", 2 to "تیره").forEach { (mode, label) ->
-                            FilterChip(
-                                selected = UiPrefs.themeMode == mode,
-                                onClick = { UiPrefs.setTheme(context, mode) },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
+                Column {
+                    MoreRow(
+                        Icons.Filled.Palette,
+                        "تم و رنگ",
+                        "حالت روشن/تیره و رنگ اصلی برنامه",
+                        onOpenTheme
+                    )
                 }
             }
         }

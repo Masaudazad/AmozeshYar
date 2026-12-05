@@ -17,7 +17,8 @@ data class LicenseStatus(
     val name: String = "",
     val expiresAt: Long = 0L,
     val trialEndsAt: Long = 0L,
-    val reason: String = ""
+    val reason: String = "",
+    val kind: String = ""
 ) {
     val isActive: Boolean
         get() = state == LicenseState.LICENSED || state == LicenseState.TRIAL
@@ -42,6 +43,9 @@ data class LicenseStatus(
 
 object LicenseManager {
     private const val K_LICENSE = "license_v1"
+    private const val K_LEGACY_CODE = "legacy_code_v1"
+    private const val K_LEGACY_ISSUED_AT = "legacy_issued_at_v1"
+    private const val K_LEGACY_NAME = "legacy_name_v1"
     private const val K_TRIAL_START = "trial_start_v1"
     private const val K_TRIAL_DONE = "trial_done_v1"
     private const val K_MAX_SEEN = "max_seen_v1"
@@ -99,14 +103,26 @@ object LicenseManager {
                 status = LicenseStatus(
                     state = LicenseState.LICENSED,
                     name = data.name,
-                    expiresAt = data.expiresAt
+                    expiresAt = data.expiresAt,
+                    kind = "ecdsa"
                 )
+                return
+            }
+            val legacy = legacyStatus(context, now)
+            if (legacy != null && legacy.state != LicenseState.INVALID) {
+                status = legacy
                 return
             }
             status = LicenseStatus(
                 state = LicenseState.INVALID,
                 reason = if (error.isNotBlank()) error else "لایسنس ذخیره‌شده معتبر نیست"
             )
+            return
+        }
+
+        val legacy = legacyStatus(context, now)
+        if (legacy != null && legacy.state != LicenseState.INVALID) {
+            status = legacy
             return
         }
 
@@ -141,13 +157,75 @@ object LicenseManager {
         status = LicenseStatus(state = LicenseState.INVALID)
     }
 
-    fun activate(context: Context, license: String): Pair<Boolean, String> {
-        val (data, error) = LicenseCrypto.verify(license, deviceId(context))
-        if (data == null) return false to error
-        if (data.expiresAt > 0L && System.currentTimeMillis() > data.expiresAt) {
-            return false to "این لایسنس منقضی شده است"
+    private fun legacyStatus(context: Context, now: Long): LicenseStatus? {
+        val code = SecureStore.get(context, K_LEGACY_CODE) ?: return null
+        val issuedAt = SecureStore.get(context, K_LEGACY_ISSUED_AT)?.toLongOrNull() ?: 0L
+        val (activation, error) = LegacyLicense.validate(code, deviceId(context), issuedAt, now)
+        if (activation == null) {
+            return LicenseStatus(
+                state = LicenseState.INVALID,
+                reason = if (error.isNotBlank()) error else "کد ذخیره‌شده معتبر نیست"
+            )
         }
-        SecureStore.put(context, K_LICENSE, license.trim())
+        val maxSeen = SecureStore.get(context, K_MAX_SEEN)?.toLongOrNull() ?: 0L
+        if (maxSeen > 0L && now < maxSeen - ROLLBACK_TOLERANCE) {
+            return LicenseStatus(
+                state = LicenseState.TAMPERED,
+                expiresAt = activation.expiresAt,
+                reason = "ساعت دستگاه به عقب برگشته است. زمان را درست کنید و دوباره تلاش کنید."
+            )
+        }
+        if (now > maxSeen) {
+            SecureStore.put(context, K_MAX_SEEN, now.toString())
+        }
+        if (activation.expiresAt <= now) {
+            return LicenseStatus(
+                state = LicenseState.EXPIRED,
+                expiresAt = activation.expiresAt,
+                reason = "اعتبار لایسنس به پایان رسیده است"
+            )
+        }
+        val kind = when {
+            activation.emergency -> "emergency"
+            activation.fromManager -> "manager"
+            else -> "legacy"
+        }
+        return LicenseStatus(
+            state = LicenseState.LICENSED,
+            name = SecureStore.get(context, K_LEGACY_NAME).orEmpty(),
+            expiresAt = activation.expiresAt,
+            kind = kind
+        )
+    }
+
+    fun activate(context: Context, license: String): Pair<Boolean, String> {
+        val text = license.trim()
+        if (text.uppercase().startsWith("AMZ1.")) {
+            val (data, error) = LicenseCrypto.verify(text, deviceId(context))
+            if (data == null) return false to error
+            if (data.expiresAt > 0L && System.currentTimeMillis() > data.expiresAt) {
+                return false to "این لایسنس منقضی شده است"
+            }
+            SecureStore.put(context, K_LICENSE, text)
+            SecureStore.remove(context, K_LEGACY_CODE)
+            SecureStore.remove(context, K_LEGACY_ISSUED_AT)
+            SecureStore.remove(context, K_LEGACY_NAME)
+            refresh(context)
+            return true to ""
+        }
+
+        val now = System.currentTimeMillis()
+        val maxSeen = SecureStore.get(context, K_MAX_SEEN)?.toLongOrNull() ?: 0L
+        if (maxSeen > 0L && now < maxSeen - ROLLBACK_TOLERANCE) {
+            return false to "ساعت دستگاه به عقب برگشته است. زمان را درست کنید و دوباره تلاش کنید."
+        }
+        val (activation, error) = LegacyLicense.validate(text, deviceId(context), now, now)
+        if (activation == null) return false to error
+        if (activation.expiresAt <= now) return false to "این کد منقضی شده است"
+        SecureStore.put(context, K_LEGACY_CODE, text.uppercase().replace(Regex("\\s+"), ""))
+        SecureStore.put(context, K_LEGACY_ISSUED_AT, now.toString())
+        SecureStore.put(context, K_LEGACY_NAME, "")
+        SecureStore.remove(context, K_LICENSE)
         refresh(context)
         return true to ""
     }
@@ -157,6 +235,12 @@ object LicenseManager {
         if (status.state == LicenseState.TAMPERED) return false
         if (SecureStore.get(context, K_TRIAL_START) != null) return false
         if (SecureStore.get(context, K_TRIAL_DONE) == "1") return false
+        if (status.state == LicenseState.EXPIRED || status.state == LicenseState.INVALID) {
+            SecureStore.remove(context, K_LICENSE)
+            SecureStore.remove(context, K_LEGACY_CODE)
+            SecureStore.remove(context, K_LEGACY_ISSUED_AT)
+            SecureStore.remove(context, K_LEGACY_NAME)
+        }
         val now = System.currentTimeMillis()
         SecureStore.put(context, K_TRIAL_START, now.toString())
         SecureStore.put(context, K_MAX_SEEN, now.toString())
@@ -175,10 +259,17 @@ object LicenseManager {
     fun statusLabel(value: LicenseStatus? = null): String {
         val current = value ?: status
         return when (current.state) {
-            LicenseState.LICENSED -> if (current.expiresAt <= 0L) {
-                "فعال • همیشگی"
-            } else {
-                "فعال • ${current.daysLeft} روز مانده"
+            LicenseState.LICENSED -> {
+                val base = if (current.expiresAt <= 0L) {
+                    "فعال • همیشگی"
+                } else {
+                    "فعال • ${current.daysLeft} روز مانده"
+                }
+                when (current.kind) {
+                    "manager" -> "$base • کد مدیر"
+                    "emergency" -> "$base • کد اضطراری"
+                    else -> base
+                }
             }
             LicenseState.TRIAL -> "دوره آزمایشی • ${current.daysLeft} روز مانده"
             LicenseState.EXPIRED -> "منقضی شده"

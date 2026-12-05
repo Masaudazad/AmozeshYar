@@ -69,16 +69,31 @@ class JsonStore<T>(
 object UiPrefs {
     private const val FILE = "amozeshyar_ui"
     private const val KEY_THEME = "theme_mode"
+    private const val KEY_ACCENT = "accent_index"
 
     var themeMode by mutableStateOf(0)
+    var accent by mutableStateOf(0)
 
     fun init(context: Context) {
-        themeMode = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_THEME, 0)
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        themeMode = prefs.getInt(KEY_THEME, 0).coerceIn(0, 2)
+        accent = prefs.getInt(KEY_ACCENT, 0).coerceAtLeast(0)
     }
 
     fun setTheme(context: Context, mode: Int) {
-        themeMode = mode
+        themeMode = mode.coerceIn(0, 2)
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-            .edit().putInt(KEY_THEME, mode).apply()
+            .edit().putInt(KEY_THEME, themeMode).apply()
+    }
+
+    fun setAccent(context: Context, index: Int) {
+        accent = index.coerceAtLeast(0)
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_ACCENT, accent).apply()
+    }
+
+    fun reset(context: Context) {
+        setTheme(context, 0)
+        setAccent(context, 0)
     }
 }

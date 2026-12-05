@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -35,6 +38,9 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Mood
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -43,17 +49,23 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
@@ -70,6 +82,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,6 +116,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
+private enum class TeacherOverlay { THEME, ABOUT, GUIDE, SUPPORT }
+
 @Composable
 fun TeacherApp(
     store: JsonStore<TeacherState>,
@@ -111,13 +126,17 @@ fun TeacherApp(
     onOpenLock: () -> Unit = {}
 ) {
     val state = store.value
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(0) }
     var openClassId by remember { mutableStateOf<String?>(null) }
+    var classDetailTab by remember { mutableStateOf(0) }
     var showClassDialog by remember { mutableStateOf(false) }
     var editingClass by remember { mutableStateOf<ClassRoom?>(null) }
     var deletingClass by remember { mutableStateOf<ClassRoom?>(null) }
-
+    var pickerMode by remember { mutableStateOf<String?>(null) }
+    var overlay by remember { mutableStateOf<TeacherOverlay?>(null) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
     val online = CloudSync.isValidCode(state.connectCode)
 
     LaunchedEffect(state.connectCode) {
@@ -139,107 +158,246 @@ fun TeacherApp(
         }
     }
 
-    BackHandler(enabled = openClassId != null) {
-        openClassId = null
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(TeacherBackupIO.encode(store.value).toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(context, "پشتیبان استاد ذخیره شد", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "خطا در ذخیره پشتیبان", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                val parsed = text?.let { TeacherBackupIO.decode(it) } ?: error("invalid")
+                store.set(parsed)
+            }.onSuccess {
+                Toast.makeText(context, "پشتیبان بازگردانی شد", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "فایل معتبر نیست", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun closeDrawer() {
+        scope.launch { drawerState.close() }
+    }
+
+    fun openOverlay(value: TeacherOverlay) {
+        overlay = value
+        closeDrawer()
+    }
+
+    BackHandler(enabled = openClassId != null || pickerMode != null || overlay != null || drawerState.isOpen) {
+        when {
+            overlay != null -> overlay = null
+            pickerMode != null -> pickerMode = null
+            openClassId != null -> openClassId = null
+            drawerState.isOpen -> closeDrawer()
+        }
+    }
+
+    if (overlay != null) {
+        when (overlay) {
+            TeacherOverlay.THEME -> ThemeSettingsScreen { overlay = null }
+            TeacherOverlay.ABOUT -> AboutDeveloperScreen { overlay = null }
+            TeacherOverlay.GUIDE -> GuideScreen { overlay = null }
+            TeacherOverlay.SUPPORT -> SupportScreen { overlay = null }
+            null -> {}
+        }
+        return
+    }
+
+    val currentPicker = pickerMode
+    if (currentPicker != null) {
+        ClassPickerScreen(
+            state = state,
+            title = if (currentPicker == "behaviors") "گزارش رفتار" else "آزمون‌ها و نمرات",
+            subtitle = if (currentPicker == "behaviors") {
+                "یک کلاس را برای ثبت رفتار انتخاب کنید"
+            } else {
+                "یک کلاس را برای آزمون و نمره انتخاب کنید"
+            },
+            onSelect = { id ->
+                classDetailTab = if (currentPicker == "behaviors") 3 else 2
+                openClassId = id
+                pickerMode = null
+            },
+            onBack = { pickerMode = null }
+        )
+        return
     }
 
     val currentClassId = openClassId
     if (currentClassId != null) {
-        ClassDetailScreen(store, currentClassId, onBack = { openClassId = null })
+        ClassDetailScreen(
+            store = store,
+            classId = currentClassId,
+            initialTab = classDetailTab,
+            onBack = { openClassId = null }
+        )
         return
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            AppTopBar(
-                title = state.teacherName.ifBlank { "آموزشیار" },
-                subtitle = state.schoolName.ifBlank { "پنل استاد • نسخه Native" },
-                avatarName = state.teacherName,
-                online = online,
-                onAction = { tab = 4 }
+    val title = when (tab) {
+        1 -> "کلاس‌ها"
+        2 -> "برنامه هفتگی"
+        3 -> "قرارها و هماهنگی"
+        4 -> "تنظیمات"
+        else -> "آموزشگاه‌ها"
+    }
+    val subtitle = when (tab) {
+        0 -> Jalali.faJalali(Jalali.todayIso())
+        1 -> "همه کلاس‌ها و فراگیران"
+        2 -> "برنامه درسی هفتگی"
+        3 -> "هماهنگی آنلاین و قرارها"
+        else -> "پشتیبان‌گیری و امنیت"
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = true,
+        drawerContent = {
+            TeacherDrawer(
+                state = state,
+                statusLabel = com.amozeshyar.app.license.LicenseManager.statusLabel(),
+                onProfile = { tab = 4; closeDrawer() },
+                onClasses = { tab = 1; closeDrawer() },
+                onAppointments = { tab = 3; closeDrawer() },
+                onSettings = { tab = 4; closeDrawer() },
+                onTheme = { openOverlay(TeacherOverlay.THEME) },
+                onGuide = { openOverlay(TeacherOverlay.GUIDE) },
+                onQuickBackup = {
+                    closeDrawer()
+                    exportLauncher.launch(TeacherBackupIO.fileName(store.value))
+                },
+                onAbout = { openOverlay(TeacherOverlay.ABOUT) },
+                onSupport = { openOverlay(TeacherOverlay.SUPPORT) },
+                onSwitchRole = { closeDrawer(); onSwitchRole() },
+                onActivation = { closeDrawer(); onOpenActivation() },
+                onLock = { closeDrawer(); onOpenLock() }
             )
-        },
-        bottomBar = {
-            TeacherBottomBar(tab) { tab = it }
-        },
-        floatingActionButton = {
-            if (tab == 1) {
-                FloatingActionButton(
-                    onClick = {
-                        editingClass = null
-                        showClassDialog = true
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "کلاس جدید")
-                }
-            }
         }
-    ) { padding ->
-        Box(
-            Modifier
-                .padding(padding)
-                .fillMaxSize()
-        ) {
-            when (tab) {
-                0 -> TeacherHome(
-                    state = state,
-                    onOpenClasses = { tab = 1 },
-                    onOpenClass = { openClassId = it },
-                    onOpenAppointments = { tab = 3 }
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                AppTopBar(
+                    title = title,
+                    subtitle = subtitle,
+                    online = online,
+                    onMenu = { scope.launch { drawerState.open() } }
                 )
-                1 -> TeacherClasses(
-                    state = state,
-                    onOpenClass = { openClassId = it },
-                    onAdd = {
-                        editingClass = null
-                        showClassDialog = true
+            },
+            bottomBar = {
+                OldTeacherBottomBar(
+                    selected = when (tab) {
+                        2 -> 2
+                        4 -> 4
+                        else -> 0
                     },
-                    onEdit = {
-                        editingClass = it
-                        showClassDialog = true
-                    },
-                    onDelete = { deletingClass = it }
-                )
-                2 -> TeacherSchedule(store, state)
-                3 -> AppointmentsScreen(
-                    role = "teacher",
-                    myName = state.teacherName,
-                    appointments = state.appointments.toList(),
-                    connectCode = state.connectCode,
-                    lastSync = state.lastSync,
-                    onSetCode = { code ->
-                        store.update { it.connectCode = code; it.lastSync = 0L }
-                    },
-                    onUpsert = { appointment ->
-                        store.update { s ->
-                            val index = s.appointments.indexOfFirst { it.id == appointment.id }
-                            if (appointment.deleted) {
-                                if (index >= 0) s.appointments.removeAt(index)
-                            } else if (index >= 0) {
-                                s.appointments[index] = appointment
-                            } else {
-                                s.appointments.add(appointment)
-                            }
-                        }
-                    },
-                    onMergeRemote = { remote, newest ->
-                        store.update { s ->
-                            CloudSync.mergeInto(s.appointments, remote)
-                            if (newest > s.lastSync) s.lastSync = newest
+                    onSelect = { selected ->
+                        when (selected) {
+                            0 -> tab = 0
+                            2 -> tab = 2
+                            4 -> tab = 4
+                            5 -> pickerMode = "behaviors"
+                            6 -> pickerMode = "exams"
                         }
                     }
                 )
-                else -> TeacherMore(
-                    store = store,
-                    state = state,
-                    onOpenAppointments = { tab = 3 },
-                    onSwitchRole = onSwitchRole,
-                    onOpenActivation = onOpenActivation,
-                    onOpenLock = onOpenLock
-                )
+            },
+            floatingActionButton = {
+                if (tab == 1) {
+                    FloatingActionButton(
+                        onClick = {
+                            editingClass = null
+                            showClassDialog = true
+                        },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "کلاس جدید")
+                    }
+                }
+            }
+        ) { padding ->
+            Box(
+                Modifier
+                    .padding(padding)
+                    .fillMaxSize()
+            ) {
+                when (tab) {
+                    0 -> TeacherHome(
+                        state = state,
+                        onOpenClasses = { tab = 1 },
+                        onOpenClass = { openClassId = it },
+                        onOpenAppointments = { tab = 3 },
+                        onOpenBehaviors = { pickerMode = "behaviors" },
+                        onOpenExams = { pickerMode = "exams" }
+                    )
+                    1 -> TeacherClasses(
+                        state = state,
+                        onOpenClass = { openClassId = it },
+                        onAdd = {
+                            editingClass = null
+                            showClassDialog = true
+                        },
+                        onEdit = {
+                            editingClass = it
+                            showClassDialog = true
+                        },
+                        onDelete = { deletingClass = it }
+                    )
+                    2 -> TeacherSchedule(store, state)
+                    3 -> AppointmentsScreen(
+                        role = "teacher",
+                        myName = state.teacherName,
+                        appointments = state.appointments.toList(),
+                        connectCode = state.connectCode,
+                        lastSync = state.lastSync,
+                        onSetCode = { code ->
+                            store.update { it.connectCode = code; it.lastSync = 0L }
+                        },
+                        onUpsert = { appointment ->
+                            store.update { s ->
+                                val index = s.appointments.indexOfFirst { it.id == appointment.id }
+                                if (appointment.deleted) {
+                                    if (index >= 0) s.appointments.removeAt(index)
+                                } else if (index >= 0) {
+                                    s.appointments[index] = appointment
+                                } else {
+                                    s.appointments.add(appointment)
+                                }
+                            }
+                        },
+                        onMergeRemote = { remote, newest ->
+                            store.update { s ->
+                                CloudSync.mergeInto(s.appointments, remote)
+                                if (newest > s.lastSync) s.lastSync = newest
+                            }
+                        }
+                    )
+                    else -> TeacherMore(
+                        store = store,
+                        state = state,
+                        onOpenAppointments = { tab = 3 },
+                        onSwitchRole = onSwitchRole,
+                        onOpenActivation = onOpenActivation,
+                        onOpenLock = onOpenLock,
+                        onExport = { exportLauncher.launch(TeacherBackupIO.fileName(store.value)) },
+                        onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onOpenTheme = { overlay = TeacherOverlay.THEME },
+                        onOpenGuide = { overlay = TeacherOverlay.GUIDE },
+                        onOpenAbout = { overlay = TeacherOverlay.ABOUT }
+                    )
+                }
             }
         }
     }
@@ -272,22 +430,207 @@ fun TeacherApp(
 }
 
 @Composable
-private fun TeacherBottomBar(selected: Int, onSelect: (Int) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-        val items = listOf(
-            Triple("خانه", Icons.Filled.Home, 0),
-            Triple("کلاس‌ها", Icons.Filled.List, 1),
-            Triple("برنامه", Icons.Filled.DateRange, 2),
-            Triple("قرارها", Icons.Filled.Notifications, 3),
-            Triple("بیشتر", Icons.Filled.Person, 4)
+private fun TeacherDrawer(
+    state: TeacherState,
+    statusLabel: String,
+    onProfile: () -> Unit,
+    onClasses: () -> Unit,
+    onAppointments: () -> Unit,
+    onSettings: () -> Unit,
+    onTheme: () -> Unit,
+    onGuide: () -> Unit,
+    onQuickBackup: () -> Unit,
+    onAbout: () -> Unit,
+    onSupport: () -> Unit,
+    onSwitchRole: () -> Unit,
+    onActivation: () -> Unit,
+    onLock: () -> Unit
+) {
+    ModalDrawerSheet(
+        drawerContainerColor = MaterialTheme.colorScheme.surface,
+        drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(20.dp)) {
+                Avatar(state.teacherName.ifBlank { "استاد" }, 64.dp)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    state.teacherName.ifBlank { "نام استاد" },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    state.schoolName.ifBlank { "آموزشگاه ثبت نشده" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Pill(statusLabel, MaterialTheme.colorScheme.primary)
+            }
+            LazyColumn(
+                Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                item { DrawerItem(Icons.Filled.Person, "پروفایل استاد", onProfile) }
+                item { DrawerItem(Icons.Filled.List, "کلاس‌ها", onClasses) }
+                item { DrawerItem(Icons.Filled.Notifications, "قرارها و هماهنگی", onAppointments) }
+                item { DrawerItem(Icons.Filled.Settings, "تنظیمات", onSettings) }
+                item { DrawerItem(Icons.Filled.Palette, "تم و رنگ", onTheme) }
+                item { DrawerItem(Icons.Filled.MenuBook, "راهنما", onGuide) }
+                item { DrawerItem(Icons.Filled.Refresh, "پشتیبان‌گیری سریع", onQuickBackup) }
+                item { DrawerItem(Icons.Filled.Info, "درباره توسعه‌دهنده", onAbout) }
+                item { DrawerItem(Icons.Filled.SupportAgent, "پشتیبانی", onSupport) }
+                item { DrawerItem(Icons.Filled.VerifiedUser, "وضعیت فعال‌سازی", onActivation) }
+                item { DrawerItem(Icons.Filled.Lock, "قفل برنامه", onLock) }
+                item { DrawerItem(Icons.Filled.SwapHoriz, "تغییر نقش", onSwitchRole) }
+                item {
+                    Text(
+                        "آموزشیار • نسخه ۵.۱ Native",
+                        modifier = Modifier.padding(20.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerItem(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, onClick: () -> Unit) {
+    NavigationDrawerItem(
+        label = { Text(title) },
+        icon = { Icon(icon, contentDescription = null) },
+        selected = false,
+        onClick = onClick,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+    )
+}
+
+@Composable
+private fun OldTeacherBottomBar(selected: Int, onSelect: (Int) -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(86.dp)
+    ) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(64.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomBarItem(Icons.Filled.Home, "آموزشگاه", selected == 0) { onSelect(0) }
+                BottomBarItem(Icons.Filled.DateRange, "برنامه", selected == 2) { onSelect(2) }
+                Spacer(Modifier.width(56.dp))
+                BottomBarItem(Icons.Filled.Mood, "رفتار", selected == 5) { onSelect(5) }
+                BottomBarItem(Icons.Filled.Assignment, "آزمون‌ها", selected == 6) { onSelect(6) }
+            }
+        }
+        FloatingActionButton(
+            onClick = { onSelect(4) },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = (-2).dp)
+                .size(56.dp),
+            shape = CircleShape,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp)
+        ) {
+            Icon(Icons.Filled.Person, contentDescription = "پروفایل")
+        }
+    }
+}
+
+@Composable
+private fun BottomBarItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(24.dp)
         )
-        items.forEach { (label, icon, index) ->
-            NavigationBarItem(
-                selected = selected == index,
-                onClick = { onSelect(index) },
-                icon = { Icon(icon, contentDescription = label) },
-                label = { Text(label) }
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+    }
+}
+
+@Composable
+private fun ClassPickerScreen(
+    state: TeacherState,
+    title: String,
+    subtitle: String,
+    onSelect: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            AppTopBar(
+                title = title,
+                subtitle = subtitle,
+                onBack = onBack
             )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (state.classes.isEmpty()) {
+                item {
+                    EmptyState(
+                        "🏫",
+                        "کلاسی ثبت نشده",
+                        "ابتدا از بخش آموزشگاه یک کلاس بسازید."
+                    )
+                }
+            } else {
+                items(state.classes, key = { it.id }) { classroom ->
+                    TeacherClassCard(
+                        classroom = classroom,
+                        onClick = { onSelect(classroom.id) }
+                    )
+                }
+            }
         }
     }
 }
@@ -297,7 +640,9 @@ private fun TeacherHome(
     state: TeacherState,
     onOpenClasses: () -> Unit,
     onOpenClass: (String) -> Unit,
-    onOpenAppointments: () -> Unit
+    onOpenAppointments: () -> Unit,
+    onOpenBehaviors: () -> Unit,
+    onOpenExams: () -> Unit
 ) {
     val classes = state.classes.toList()
     val studentsCount = classes.sumOf { it.students.size }
@@ -377,6 +722,27 @@ private fun TeacherHome(
                     emoji = "🗓",
                     modifier = Modifier.weight(1f),
                     onClick = onOpenAppointments
+                )
+            }
+        }
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickAction(
+                    title = "گزارش رفتار",
+                    emoji = "📝",
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenBehaviors
+                )
+                QuickAction(
+                    title = "آزمون‌ها",
+                    emoji = "📊",
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenExams
                 )
             }
         }
@@ -667,6 +1033,7 @@ private fun ClassFormDialog(
 private fun ClassDetailScreen(
     store: JsonStore<TeacherState>,
     classId: String,
+    initialTab: Int = 0,
     onBack: () -> Unit
 ) {
     val state = store.value
@@ -682,7 +1049,7 @@ private fun ClassDetailScreen(
         return
     }
 
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(initialTab.coerceIn(0, 3)) }
     var showStudentDialog by remember { mutableStateOf(false) }
     var editingStudent by remember { mutableStateOf<Student?>(null) }
     var deletingStudent by remember { mutableStateOf<Student?>(null) }
@@ -1465,47 +1832,25 @@ private fun ScheduleFormDialog(
 }
 
 @Composable
+@Composable
 private fun TeacherMore(
     store: JsonStore<TeacherState>,
     state: TeacherState,
     onOpenAppointments: () -> Unit,
     onSwitchRole: () -> Unit,
     onOpenActivation: () -> Unit,
-    onOpenLock: () -> Unit
+    onOpenLock: () -> Unit,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+    onOpenTheme: () -> Unit,
+    onOpenGuide: () -> Unit,
+    onOpenAbout: () -> Unit
 ) {
-    val context = LocalContext.current
     var showProfile by remember { mutableStateOf(false) }
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) {
-            try {
-                val text = TeacherBackupIO.encode(store.value)
-                context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-                Toast.makeText(context, "پشتیبان استاد ذخیره شد", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, "خطا در ذخیره پشتیبان", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            try {
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                val parsed = text?.let { TeacherBackupIO.decode(it) }
-                if (parsed != null) {
-                    store.set(parsed)
-                    Toast.makeText(context, "پشتیبان بازگردانی شد", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "فایل معتبر نیست", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                Toast.makeText(context, "خطا در خواندن فایل", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
@@ -1541,12 +1886,48 @@ private fun TeacherMore(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column {
-                    MoreRow(Icons.Filled.Notifications, "اتصال آنلاین و قرارها", if (CloudSync.isValidCode(state.connectCode)) "کد: ${state.connectCode}" else "هنوز وصل نشده", onOpenAppointments)
-                    MoreRow(Icons.Filled.Refresh, "پشتیبان‌گیری از اطلاعات", "ذخیره فایل JSON برای نسخه مدیر", { exportLauncher.launch(TeacherBackupIO.fileName(store.value)) })
-                    MoreRow(Icons.Filled.Email, "بازگردانی پشتیبان", "انتخاب فایل JSON", { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) })
-                    MoreRow(Icons.Filled.Phone, "درباره برنامه", "آموزشیار • نسخه Native 5.1", {
-                        Toast.makeText(context, "آموزشیار — بازنویسی Native با Jetpack Compose", Toast.LENGTH_LONG).show()
-                    })
+                    MoreRow(
+                        Icons.Filled.Person,
+                        "پروفایل استاد",
+                        "ویرایش نام و نام آموزشگاه",
+                        { showProfile = true }
+                    )
+                    MoreRow(
+                        Icons.Filled.Notifications,
+                        "اتصال آنلاین و قرارها",
+                        if (CloudSync.isValidCode(state.connectCode)) "کد: ${state.connectCode}" else "هنوز وصل نشده",
+                        onOpenAppointments
+                    )
+                    MoreRow(
+                        Icons.Filled.Refresh,
+                        "پشتیبان‌گیری از اطلاعات",
+                        "ذخیره فایل JSON برای نسخه مدیر",
+                        onExport
+                    )
+                    MoreRow(
+                        Icons.Filled.Email,
+                        "بازگردانی پشتیبان",
+                        "انتخاب فایل JSON",
+                        onImport
+                    )
+                    MoreRow(
+                        Icons.Filled.Palette,
+                        "تم و رنگ",
+                        "حالت روشن/تیره و رنگ اصلی برنامه",
+                        onOpenTheme
+                    )
+                    MoreRow(
+                        Icons.Filled.MenuBook,
+                        "راهنمای برنامه",
+                        "آموزش سریع بخش‌های مختلف",
+                        onOpenGuide
+                    )
+                    MoreRow(
+                        Icons.Filled.Info,
+                        "درباره سازنده",
+                        "محمدحسین فهیمی‌آزاد • دبیر شیمی",
+                        onOpenAbout
+                    )
                     MoreRow(
                         Icons.Filled.VerifiedUser,
                         "وضعیت فعال‌سازی",
@@ -1559,27 +1940,12 @@ private fun TeacherMore(
                         if (com.amozeshyar.app.license.LockManager.enabled) "فعال" else "غیرفعال",
                         onOpenLock
                     )
-                    MoreRow(Icons.Filled.SwapHoriz, "تغییر نقش", "بازگشت به انتخاب معلم یا مدیر", onSwitchRole)
-                }
-            }
-        }
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("حالت نمایش", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0 to "خودکار", 1 to "روشن", 2 to "تیره").forEach { (mode, label) ->
-                            FilterChip(
-                                selected = UiPrefs.themeMode == mode,
-                                onClick = { UiPrefs.setTheme(context, mode) },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
+                    MoreRow(
+                        Icons.Filled.SwapHoriz,
+                        "تغییر نقش",
+                        "بازگشت به انتخاب معلم یا مدیر",
+                        onSwitchRole
+                    )
                 }
             }
         }
@@ -1589,7 +1955,12 @@ private fun TeacherMore(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             ) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("رهنمود سریع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text(
+                        "رهنمود سریع",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "برای هماهنگی آنلاین، همان کد اتصال را در نسخه «آموزشیار مدیر» وارد کنید. "

@@ -97,3 +97,6 @@ license-public.pem
 # Keep bundled offline dependency archives
 !app/libs/*.aar
 
+# User-provided reference attachments
+adjuntos/
+

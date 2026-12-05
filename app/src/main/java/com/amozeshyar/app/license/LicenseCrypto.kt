@@ -34,20 +34,20 @@ object LicenseCrypto {
         val androidId = runCatching {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         }.getOrNull().orEmpty()
+        // فرمول قبلی حفظ شده تا شناسه دستگاه کاربران تغییر نکند.
         val raw = listOf(
             androidId,
             Build.MODEL.orEmpty(),
             Build.MANUFACTURER.orEmpty(),
-            Build.DEVICE.orEmpty(),
-            Build.BRAND.orEmpty()
+            Build.DEVICE.orEmpty()
         ).joinToString("|")
         val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-        val id = digest.take(12).joinToString("") { "%02X".format(it.toInt() and 0xFF) }
+        val id = digest.take(4).joinToString("") { "%02X".format(it.toInt() and 0xFF) }
         cachedDeviceId = id
         return id
     }
 
-    fun formatDeviceId(id: String): String = id.chunked(4).joinToString("-")
+    fun formatDeviceId(id: String): String = id.trim().uppercase()
 
     fun verify(license: String, expectedDevice: String): Pair<LicenseData?, String> {
         val text = license.trim()

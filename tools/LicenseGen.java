@@ -84,8 +84,8 @@ public final class LicenseGen {
             fail("--device is required. Copy it from the app's activation screen.");
         }
         String normalizedDevice = device.replace("-", "").replace(" ", "").trim().toUpperCase();
-        if (!normalizedDevice.matches("[0-9A-F]{24}")) {
-            fail("Device id must be 24 hex characters (dashes are allowed). Got: " + device);
+        if (!normalizedDevice.matches("[0-9A-F]{6,24}")) {
+            fail("Device id must be 6-24 hex characters (dashes are allowed). Got: " + device);
         }
         if (days < 0) {
             fail("--days cannot be negative");
@@ -202,7 +202,7 @@ public final class LicenseGen {
 
     private static void usage() {
         System.err.println("AmozeshYar license generator");
-        System.err.println("  java LicenseGen.java --device <24hex> [--days N|--expires EPOCH_MS] [--name TEXT] [--role all] [--key-file path]");
+        System.err.println("  java LicenseGen.java --device <6-24hex> [--days N|--expires EPOCH_MS] [--name TEXT] [--role all] [--key-file path]");
         System.err.println("  java LicenseGen.java --gen-key [--out license-private.pem]");
         System.err.println("  --days 0 means a permanent license.");
     }

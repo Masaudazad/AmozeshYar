@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       device:
-        description: 'شناسه دستگاه (۲۴ رقم هگز، خط تیره مجاز است)'
+        description: 'شناسه دستگاه (۶ تا ۲۴ رقم هگز، خط تیره مجاز است)'
         required: true
       days:
         description: 'مدت اعتبار به روز (0 = همیشگی)'

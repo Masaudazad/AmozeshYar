@@ -231,7 +231,7 @@ fun ActivationScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "کد دریافتی را کامل و بدون فاصله اینجا وارد کنید. کد به شناسه دستگاه بالا گره خورده است.",
+                            "کد دریافتی را کامل و بدون فاصله وارد کنید؛ کدهای کدساز (مثل M6-XXXXXX) و کدهای امن جدید (AMZ1...) پشتیبانی می‌شوند و به شناسه دستگاه بالا گره خورده‌اند.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -244,7 +244,7 @@ fun ActivationScreen(
                                 message = ""
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("کد فعال‌سازی (AMZ1...)") },
+                            label = { Text("کد فعال‌سازی (M6-XXXXXX یا AMZ1...)") },
                             minLines = 3,
                             maxLines = 6,
                             shape = RoundedCornerShape(14.dp),

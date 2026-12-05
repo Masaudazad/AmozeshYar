@@ -102,6 +102,13 @@ data class ImportedTeacher(
     val classes: MutableList<ClassRoom> = mutableListOf()
 )
 
+data class IssuedTeacherCode(
+    val code: String = "",
+    val teacherDeviceId: String = "",
+    val createdAt: Long = 0L,
+    val expiresAt: Long = 0L
+)
+
 data class ManagerState(
     var managerName: String = "",
     var schoolName: String = "",
@@ -109,7 +116,10 @@ data class ManagerState(
     val appointments: MutableList<Appointment> = mutableListOf(),
     val imports: MutableList<ImportedTeacher> = mutableListOf(),
     var connectCode: String = "",
-    var lastSync: Long = 0L
+    var lastSync: Long = 0L,
+    var teacherQuotaLimit: Int = 15,
+    var teacherQuotaUsed: Int = 0,
+    val issuedTeacherCodes: MutableList<IssuedTeacherCode> = mutableListOf()
 )
 
 fun uid(): String = UUID.randomUUID().toString().replace("-", "").take(12)
