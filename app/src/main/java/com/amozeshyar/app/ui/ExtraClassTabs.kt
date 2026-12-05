@@ -371,7 +371,7 @@ fun TardinessTab(store: JsonStore<TeacherState>, classroom: ClassRoom) {
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(student.name, 38.dp)
+                        Avatar(student.name, 38.dp, student.photoPath)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(student.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

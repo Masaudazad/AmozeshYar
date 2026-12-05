@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mood
@@ -102,12 +104,17 @@ import com.amozeshyar.app.data.ClassRoom
 import com.amozeshyar.app.data.Exam
 import com.amozeshyar.app.data.JsonStore
 import com.amozeshyar.app.data.ScheduleSlot
+import com.amozeshyar.app.data.School
 import com.amozeshyar.app.data.Student
 import com.amozeshyar.app.data.TeacherBackupIO
 import com.amozeshyar.app.data.TeacherState
 import com.amozeshyar.app.data.UiPrefs
 import com.amozeshyar.app.data.WEEK_DAYS
+import com.amozeshyar.app.data.WeeklySchedule
 import com.amozeshyar.app.data.attendanceLabel
+import com.amozeshyar.app.data.classesIn
+import com.amozeshyar.app.data.ensureSchools
+import com.amozeshyar.app.data.schedulePatternMatches
 import com.amozeshyar.app.data.statusLabel
 import com.amozeshyar.app.data.uid
 import com.amozeshyar.app.sync.CloudSync
@@ -135,10 +142,18 @@ fun TeacherApp(
     var showClassDialog by remember { mutableStateOf(false) }
     var editingClass by remember { mutableStateOf<ClassRoom?>(null) }
     var deletingClass by remember { mutableStateOf<ClassRoom?>(null) }
+    var classSchoolId by remember { mutableStateOf("") }
+    var showSchoolDialog by remember { mutableStateOf(false) }
+    var editingSchool by remember { mutableStateOf<School?>(null) }
+    var deletingSchool by remember { mutableStateOf<School?>(null) }
     var pickerMode by remember { mutableStateOf<String?>(null) }
     var overlay by remember { mutableStateOf<TeacherOverlay?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val online = CloudSync.isValidCode(state.connectCode)
+
+    LaunchedEffect(Unit) {
+        store.update { it.ensureSchools() }
+    }
 
     LaunchedEffect(state.connectCode) {
         val code = state.connectCode
@@ -176,7 +191,7 @@ fun TeacherApp(
         if (uri != null) {
             runCatching {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                val parsed = text?.let { TeacherBackupIO.decode(it) } ?: error("invalid")
+                val parsed = text?.let { TeacherBackupIO.decode(it, context) } ?: error("invalid")
                 store.set(parsed)
             }.onSuccess {
                 Toast.makeText(context, "پشتیبان بازگردانی شد", Toast.LENGTH_SHORT).show()
@@ -247,15 +262,15 @@ fun TeacherApp(
     }
 
     val title = when (tab) {
-        1 -> "کلاس‌ها"
+        1 -> "آموزشگاه‌ها"
         2 -> "برنامه هفتگی"
         3 -> "قرارها و هماهنگی"
         4 -> "تنظیمات"
-        else -> "آموزشگاه‌ها"
+        else -> "خانه"
     }
     val subtitle = when (tab) {
         0 -> Jalali.faJalali(Jalali.todayIso())
-        1 -> "همه کلاس‌ها و فراگیران"
+        1 -> "آموزشگاه، کلاس و فراگیر"
         2 -> "برنامه درسی هفتگی"
         3 -> "هماهنگی آنلاین و قرارها"
         else -> "پشتیبان‌گیری و امنیت"
@@ -319,6 +334,7 @@ fun TeacherApp(
                     FloatingActionButton(
                         onClick = {
                             editingClass = null
+                            classSchoolId = state.schools.firstOrNull()?.id.orEmpty()
                             showClassDialog = true
                         },
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -346,15 +362,51 @@ fun TeacherApp(
                     1 -> TeacherClasses(
                         state = state,
                         onOpenClass = { openClassId = it },
-                        onAdd = {
+                        onAddClass = { schoolId ->
                             editingClass = null
+                            classSchoolId = schoolId
                             showClassDialog = true
                         },
-                        onEdit = {
+                        onEditClass = {
                             editingClass = it
+                            classSchoolId = it.schoolId
                             showClassDialog = true
                         },
-                        onDelete = { deletingClass = it }
+                        onDeleteClass = { deletingClass = it },
+                        onMoveClass = { classroom, direction ->
+                            store.update { s ->
+                                val siblings = s.classes.withIndex().filter { it.value.schoolId == classroom.schoolId }
+                                val local = siblings.indexOfFirst { it.value.id == classroom.id }
+                                val target = siblings.getOrNull(local + direction) ?: return@update
+                                val current = s.classes.indexOfFirst { it.id == siblings[local].value.id }
+                                val other = s.classes.indexOfFirst { it.id == target.value.id }
+                                if (current >= 0 && other >= 0) {
+                                    val temp = s.classes[current]
+                                    s.classes[current] = s.classes[other]
+                                    s.classes[other] = temp
+                                }
+                            }
+                        },
+                        onAddSchool = {
+                            editingSchool = null
+                            showSchoolDialog = true
+                        },
+                        onEditSchool = {
+                            editingSchool = it
+                            showSchoolDialog = true
+                        },
+                        onDeleteSchool = { deletingSchool = it },
+                        onMoveSchool = { school, direction ->
+                            store.update { s ->
+                                val index = s.schools.indexOfFirst { it.id == school.id }
+                                val target = index + direction
+                                if (index >= 0 && target in s.schools.indices) {
+                                    val temp = s.schools[index]
+                                    s.schools[index] = s.schools[target]
+                                    s.schools[target] = temp
+                                }
+                            }
+                        }
                     )
                     2 -> TeacherSchedule(store, state)
                     3 -> AppointmentsScreen(
@@ -406,6 +458,7 @@ fun TeacherApp(
     if (showClassDialog) {
         ClassFormDialog(
             existing = editingClass,
+            schoolId = classSchoolId,
             onDismiss = { showClassDialog = false },
             onSave = { newClass ->
                 store.update { s ->
@@ -413,6 +466,21 @@ fun TeacherApp(
                     if (index >= 0) s.classes[index] = newClass else s.classes.add(newClass)
                 }
                 showClassDialog = false
+            }
+        )
+    }
+
+    if (showSchoolDialog) {
+        SchoolFormDialog(
+            existing = editingSchool,
+            onDismiss = { showSchoolDialog = false },
+            onSave = { school ->
+                store.update { s ->
+                    val index = s.schools.indexOfFirst { it.id == school.id }
+                    if (index >= 0) s.schools[index] = school else s.schools.add(school)
+                    if (s.schoolName.isBlank()) s.schoolName = school.name
+                }
+                showSchoolDialog = false
             }
         )
     }
@@ -426,6 +494,24 @@ fun TeacherApp(
                 store.update { s -> s.classes.removeAll { it.id == deleteClass.id } }
             },
             onDismiss = { deletingClass = null }
+        )
+    }
+
+    val deleteSchool = deletingSchool
+    if (deleteSchool != null) {
+        ConfirmDialog(
+            title = "حذف آموزشگاه",
+            message = "آموزشگاه «${deleteSchool.name}» همراه همه کلاس‌های آن حذف شود؟",
+            onConfirm = {
+                store.update { s ->
+                    if (s.schools.size > 1) {
+                        s.classes.removeAll { it.schoolId == deleteSchool.id }
+                        s.schools.removeAll { it.id == deleteSchool.id }
+                    }
+                }
+                deletingSchool = null
+            },
+            onDismiss = { deletingSchool = null }
         )
     }
 }
@@ -453,7 +539,7 @@ private fun TeacherDrawer(
     ) {
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.padding(20.dp)) {
-                Avatar(state.teacherName.ifBlank { "استاد" }, 64.dp)
+                Avatar(state.teacherName.ifBlank { "استاد" }, 64.dp, state.teacherPhotoPath)
                 Spacer(Modifier.height(10.dp))
                 Text(
                     state.teacherName.ifBlank { "نام استاد" },
@@ -653,7 +739,13 @@ private fun TeacherHome(
         .filter { it.date >= today }
         .sortedWith(compareBy({ it.date }, { it.time }))
         .take(3)
-    val todaySlots = state.schedule.filter { it.day == currentWeekdayIndex() }.sortedBy { it.start }
+    val todaySlots = (state.classes.flatMap { classroom ->
+        classroom.weeklySchedule.rows.map { row ->
+            row.copy(title = row.title.ifBlank { classroom.name }, classId = classroom.id)
+        }
+    } + state.schedule)
+        .filter { it.day == currentWeekdayIndex() && schedulePatternMatches(it, today) }
+        .sortedBy { it.start }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -824,11 +916,16 @@ private fun QuickAction(title: String, emoji: String, modifier: Modifier = Modif
 private fun TeacherClasses(
     state: TeacherState,
     onOpenClass: (String) -> Unit,
-    onAdd: () -> Unit,
-    onEdit: (ClassRoom) -> Unit,
-    onDelete: (ClassRoom) -> Unit
+    onAddClass: (String) -> Unit,
+    onEditClass: (ClassRoom) -> Unit,
+    onDeleteClass: (ClassRoom) -> Unit,
+    onMoveClass: (ClassRoom, Int) -> Unit,
+    onAddSchool: () -> Unit,
+    onEditSchool: (School) -> Unit,
+    onDeleteSchool: (School) -> Unit,
+    onMoveSchool: (School, Int) -> Unit
 ) {
-    val classes = state.classes.toList()
+    val schools = state.schools.toList()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
@@ -837,32 +934,96 @@ private fun TeacherClasses(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("کلاس‌های من", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("آموزشگاه‌های من", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "${toFa(classes.size)} کلاس • ${toFa(classes.sumOf { it.students.size })} دانش‌آموز",
+                        "${toFa(schools.size)} آموزشگاه • ${toFa(state.classes.size)} کلاس • ${toFa(state.classes.sumOf { it.students.size })} دانش‌آموز",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Button(onClick = onAdd, shape = RoundedCornerShape(14.dp)) {
+                Button(onClick = onAddSchool, shape = RoundedCornerShape(14.dp)) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("کلاس")
+                    Text("آموزشگاه")
                 }
             }
         }
-        if (classes.isEmpty()) {
+        if (schools.isEmpty()) {
             item {
-                EmptyState("📚", "کلاسی وجود ندارد", "با دکمه + اولین کلاس خود را بسازید.")
+                EmptyState("🏫", "آموزشگاهی وجود ندارد", "با دکمه + اولین آموزشگاه خود را بسازید.")
             }
         } else {
-            items(classes, key = { it.id }) { classroom ->
-                TeacherClassCard(
-                    classroom = classroom,
-                    onClick = { onOpenClass(classroom.id) },
-                    onEdit = { onEdit(classroom) },
-                    onDelete = { onDelete(classroom) }
-                )
+            schools.forEachIndexed { schoolIndex, school ->
+                val classes = state.classes.filter { it.schoolId == school.id }
+                item(key = "school-${school.id}") {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(school.icon.ifBlank { "🏫" }, fontSize = 24.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(school.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${toFa(classes.size)} کلاس • ${toFa(classes.sumOf { it.students.size })} فراگیر",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { onAddClass(school.id) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "کلاس جدید", modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(
+                                onClick = { onMoveSchool(school, -1) },
+                                enabled = schoolIndex > 0,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "بالا", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { onMoveSchool(school, 1) },
+                                enabled = schoolIndex < schools.lastIndex,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "پایین", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onEditSchool(school) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.Edit, contentDescription = "ویرایش", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onDeleteSchool(school) }, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = "حذف",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (classes.isEmpty()) {
+                    item(key = "empty-${school.id}") {
+                        TextButton(onClick = { onAddClass(school.id) }) {
+                            Text("اولین کلاس این آموزشگاه را بسازید")
+                        }
+                    }
+                } else {
+                    items(classes, key = { it.id }) { classroom ->
+                        val classIndex = classes.indexOfFirst { it.id == classroom.id }
+                        TeacherClassCard(
+                            classroom = classroom,
+                            onClick = { onOpenClass(classroom.id) },
+                            onEdit = { onEditClass(classroom) },
+                            onDelete = { onDeleteClass(classroom) },
+                            onMoveUp = if (classIndex > 0) ({ onMoveClass(classroom, -1) }) else null,
+                            onMoveDown = if (classIndex < classes.lastIndex) ({ onMoveClass(classroom, 1) }) else null
+                        )
+                    }
+                }
             }
         }
     }
@@ -874,7 +1035,9 @@ fun TeacherClassCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null
 ) {
     Card(
         modifier
@@ -916,14 +1079,28 @@ fun TeacherClassCard(
                     Pill("${toFa(classroom.exams.size)} آزمون", Color(0xFF0891B2))
                 }
             }
+            if (onMoveUp != null || onMoveDown != null) {
+                Column {
+                    if (onMoveUp != null) {
+                        IconButton(onClick = onMoveUp, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "بالا", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (onMoveDown != null) {
+                        IconButton(onClick = onMoveDown, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "پایین", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
             if (onEdit != null) {
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Filled.Edit, contentDescription = "ویرایش", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Edit, contentDescription = "ویرایش", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
                 }
             }
             if (onDelete != null) {
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(19.dp))
                 }
             }
         }
@@ -978,13 +1155,16 @@ private fun MiniAppointmentCard(appointment: Appointment) {
 @Composable
 private fun ClassFormDialog(
     existing: ClassRoom?,
+    schoolId: String,
     onDismiss: () -> Unit,
     onSave: (ClassRoom) -> Unit
 ) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
+    var code by remember { mutableStateOf(existing?.classCode ?: "") }
     var subject by remember { mutableStateOf(existing?.subject ?: "") }
     var grade by remember { mutableStateOf(existing?.grade ?: "") }
     var icon by remember { mutableStateOf(existing?.icon ?: "📚") }
+    var weeklySchedule by remember { mutableStateOf(existing?.weeklySchedule ?: WeeklySchedule()) }
     val icons = listOf("📚", "🧮", "🧪", "🌍", "🎨", "💻", "📖", "🎵", "⚽", "🧠")
 
     FormDialog(
@@ -997,14 +1177,19 @@ private fun ClassFormDialog(
             onSave(
                 base.copy(
                     name = name.trim(),
+                    classCode = code.trim(),
                     subject = subject.trim(),
                     grade = grade.trim(),
-                    icon = icon
+                    icon = icon,
+                    schoolId = base.schoolId.ifBlank { schoolId },
+                    weeklySchedule = weeklySchedule
                 )
             )
         }
     ) {
         AppTextField(name, { name = it }, "نام کلاس")
+        Spacer(Modifier.height(10.dp))
+        AppTextField(code, { code = it }, "کد کلاس")
         Spacer(Modifier.height(10.dp))
         AppTextField(subject, { subject = it }, "درس")
         Spacer(Modifier.height(10.dp))
@@ -1022,6 +1207,52 @@ private fun ClassFormDialog(
                 FilterChip(
                     selected = icon == item,
                     onClick = { icon = item },
+                    label = { Text(item, fontSize = 20.sp) }
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        WeeklyScheduleEditor(
+            schedule = weeklySchedule,
+            defaultTitle = name,
+            onChange = { weeklySchedule = it }
+        )
+    }
+}
+
+@Composable
+private fun SchoolFormDialog(
+    existing: School?,
+    onDismiss: () -> Unit,
+    onSave: (School) -> Unit
+) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var icon by remember { mutableStateOf(existing?.icon ?: "🏫") }
+    val icons = listOf("🏫", "🏢", "🎓", "📚", "🧪", "💻", "🎨", "🌍")
+
+    FormDialog(
+        title = if (existing == null) "آموزشگاه جدید" else "ویرایش آموزشگاه",
+        confirmEnabled = name.trim().isNotEmpty(),
+        onDismiss = onDismiss,
+        onConfirm = {
+            val base = existing ?: School(id = uid())
+            onSave(base.copy(name = name.trim(), icon = icon))
+        }
+    ) {
+        AppTextField(name, { name = it }, "نام آموزشگاه")
+        Spacer(Modifier.height(12.dp))
+        Text("آیکون آموزشگاه", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            icons.forEach { item ->
+                FilterChip(
+                    selected = icon == item,
+                    onClick = { icon = it },
                     label = { Text(item, fontSize = 20.sp) }
                 )
             }
@@ -1130,7 +1361,19 @@ private fun ClassDetailScreen(
                         editingStudent = it
                         showStudentDialog = true
                     },
-                    onDelete = { deletingStudent = it }
+                    onDelete = { deletingStudent = it },
+                    onMove = { student, direction ->
+                        store.update { s ->
+                            val cc = s.classes.find { it.id == classroom.id } ?: return@update
+                            val index = cc.students.indexOfFirst { it.id == student.id }
+                            val target = index + direction
+                            if (index >= 0 && target in cc.students.indices) {
+                                val temp = cc.students[index]
+                                cc.students[index] = cc.students[target]
+                                cc.students[target] = temp
+                            }
+                        }
+                    }
                 )
                 1 -> GroupsTab(store, classroom)
                 2 -> SessionsTab(store, classroom) { sessionId ->
@@ -1256,7 +1499,8 @@ private fun StudentsTab(
     classroom: ClassRoom,
     onAdd: () -> Unit,
     onEdit: (Student) -> Unit,
-    onDelete: (Student) -> Unit
+    onDelete: (Student) -> Unit,
+    onMove: (Student, Int) -> Unit
 ) {
     val students = classroom.students.toList()
     LazyColumn(
@@ -1289,7 +1533,7 @@ private fun StudentsTab(
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(student.name, 42.dp)
+                        Avatar(student.name, 42.dp, student.photoPath)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(student.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1302,10 +1546,21 @@ private fun StudentsTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { onEdit(student) }) {
+                        val index = students.indexOfFirst { it.id == student.id }
+                        if (index > 0) {
+                            IconButton(onClick = { onMove(student, -1) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "بالا", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (index >= 0 && index < students.lastIndex) {
+                            IconButton(onClick = { onMove(student, 1) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "پایین", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(onClick = { onEdit(student) }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Filled.Edit, contentDescription = "ویرایش", modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = { onDelete(student) }) {
+                        IconButton(onClick = { onDelete(student) }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
                         }
                     }
@@ -1411,7 +1666,7 @@ private fun AttendanceTab(store: JsonStore<TeacherState>, classroom: ClassRoom) 
                 ) {
                     Column(Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Avatar(student.name, 38.dp)
+                            Avatar(student.name, 38.dp, student.photoPath)
                             Spacer(Modifier.width(10.dp))
                             Text(student.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             Pill(attendanceLabel(status), when (status) {
@@ -1522,7 +1777,7 @@ private fun GradesTab(
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(student.name, 38.dp)
+                        Avatar(student.name, 38.dp, student.photoPath)
                         Spacer(Modifier.width(10.dp))
                         Text(student.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         OutlinedTextField(
@@ -1729,7 +1984,23 @@ private fun TeacherSchedule(store: JsonStore<TeacherState>, state: TeacherState)
     var showSlotDialog by remember { mutableStateOf(false) }
     var editingSlot by remember { mutableStateOf<ScheduleSlot?>(null) }
     var deletingSlot by remember { mutableStateOf<ScheduleSlot?>(null) }
-    val slots = state.schedule.toList()
+    val globalIds = state.schedule.map { it.id }.toSet()
+    val classSlots = state.classes.flatMap { classroom ->
+        classroom.weeklySchedule.rows.map { row ->
+            row.copy(title = row.title.ifBlank { classroom.name }, classId = classroom.id)
+        }
+    }
+    val slots = classSlots + state.schedule
+    val today = Jalali.todayIso()
+    val todayIndex = currentWeekdayIndex()
+    val now = String.format(
+        "%02d:%02d",
+        Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+        Calendar.getInstance().get(Calendar.MINUTE)
+    )
+    val currentSlotIds = slots.filter {
+        it.day == todayIndex && schedulePatternMatches(it, today) && it.start <= now && now <= it.end
+    }.map { it.id }.toSet()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1789,13 +2060,23 @@ private fun TeacherSchedule(store: JsonStore<TeacherState>, state: TeacherState)
                         )
                     } else {
                         daySlots.forEach { slot ->
+                            val isGlobal = slot.id in globalIds
                             ScheduleRow(
                                 slot = slot,
-                                onEdit = {
-                                    editingSlot = slot
-                                    showSlotDialog = true
+                                highlight = slot.id in currentSlotIds,
+                                onEdit = if (isGlobal) {
+                                    {
+                                        editingSlot = slot
+                                        showSlotDialog = true
+                                    }
+                                } else {
+                                    null
                                 },
-                                onDelete = { deletingSlot = slot }
+                                onDelete = if (isGlobal) {
+                                    { deletingSlot = slot }
+                                } else {
+                                    null
+                                }
                             )
                         }
                     }
@@ -1832,16 +2113,26 @@ private fun TeacherSchedule(store: JsonStore<TeacherState>, state: TeacherState)
 }
 
 @Composable
-fun ScheduleRow(slot: ScheduleSlot, onEdit: (() -> Unit)?, onDelete: (() -> Unit)?) {
+fun ScheduleRow(
+    slot: ScheduleSlot,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+    highlight: Boolean = false
+) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp),
+            .padding(top = 8.dp)
+            .background(
+                if (highlight) Color(0xFF39FF14).copy(alpha = 0.22f) else Color.Transparent,
+                RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.primaryContainer
+            color = if (highlight) Color(0xFF39FF14) else MaterialTheme.colorScheme.primaryContainer
         ) {
             Text(
                 toFa(slot.start) + " - " + toFa(slot.end),
@@ -1947,7 +2238,7 @@ private fun TeacherMore(
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(state.teacherName.ifBlank { "استاد" }, 56.dp)
+                    Avatar(state.teacherName.ifBlank { "استاد" }, 56.dp, state.teacherPhotoPath)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(

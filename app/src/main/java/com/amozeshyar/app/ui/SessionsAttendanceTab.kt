@@ -66,6 +66,7 @@ import com.amozeshyar.app.data.JsonStore
 import com.amozeshyar.app.data.TeacherState
 import com.amozeshyar.app.data.WEEK_DAYS
 import com.amozeshyar.app.data.attendanceLabel
+import com.amozeshyar.app.data.schedulePatternMatches
 import com.amozeshyar.app.data.uid
 import com.amozeshyar.app.util.Jalali
 import com.amozeshyar.app.util.toFa
@@ -406,7 +407,7 @@ fun AttendanceTabV2(
                 ) {
                     Column(Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Avatar(student.name, 38.dp)
+                            Avatar(student.name, 38.dp, student.photoPath)
                             Spacer(Modifier.width(10.dp))
                             Text(student.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             Pill(attendanceLabel(status), when (status) {
@@ -538,16 +539,28 @@ private fun absentMessage(
     if (absent.isEmpty()) return null
     val weekday = Jalali.faWeekday(date)
     val dayIndex = WEEK_DAYS.indexOf(weekday)
-    val slot = state.schedule.firstOrNull {
-        it.day == dayIndex && (it.title.contains(classroom.name) || classroom.name.contains(it.title)) && it.title.isNotBlank()
+    val sessionTime = session?.time?.takeIf { it.isNotBlank() }
+    val classSlot = classroom.weeklySchedule.rows
+        .filter { it.day == dayIndex && schedulePatternMatches(it, date) }
+        .firstOrNull { row ->
+            sessionTime == null || sessionTime == row.start || (sessionTime >= row.start && sessionTime <= row.end)
+        }
+    val legacySlot = state.schedule.firstOrNull {
+        it.day == dayIndex &&
+            schedulePatternMatches(it, date) &&
+            it.title.isNotBlank() &&
+            (it.title.contains(classroom.name) || classroom.name.contains(it.title))
     }
-    val time = session?.time?.takeIf { it.isNotBlank() }
-        ?: slot?.let { "${it.start} تا ${it.end}" }
-        ?: ""
+    val slot = classSlot ?: legacySlot
+    val hourText = when {
+        slot != null -> "ساعت ${toFa(slot.slot)}ام"
+        sessionTime != null -> "ساعت: ${toFa(sessionTime)}"
+        else -> "ساعت: —"
+    }
     return buildString {
         appendLine("کلاس: ${classroom.name}${if (classroom.classCode.isNotBlank()) " (کد ${classroom.classCode})" else ""}")
         appendLine("$weekday ${Jalali.faJalali(date)}")
-        if (time.isNotBlank()) appendLine("ساعت: $time")
+        appendLine(hourText)
         appendLine("غایبین:")
         absent.forEach { appendLine("• $it") }
         if (state.teacherName.isNotBlank()) append("استاد: ${state.teacherName}")

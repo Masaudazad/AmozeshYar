@@ -1,12 +1,14 @@
 package com.amozeshyar.app.ui
 
 import android.app.TimePickerDialog
+import android.graphics.BitmapFactory
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,7 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -296,8 +300,11 @@ fun Pill(text: String, color: Color = MaterialTheme.colorScheme.primary, filled:
 }
 
 @Composable
-fun Avatar(name: String, size: Dp = 44.dp) {
+fun Avatar(name: String, size: Dp = 44.dp, photoPath: String = "") {
     val base = remember(name) { avatarColor(name) }
+    val bitmap = remember(photoPath) {
+        if (photoPath.isBlank()) null else runCatching { BitmapFactory.decodeFile(photoPath) }.getOrNull()
+    }
     Box(
         Modifier
             .size(size)
@@ -305,12 +312,23 @@ fun Avatar(name: String, size: Dp = 44.dp) {
             .background(Brush.linearGradient(listOf(base, base.copy(alpha = 0.72f)))),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            initialsOf(name),
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            fontSize = (size.value * 0.34f).sp
-        )
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(size)
+            )
+        } else {
+            Text(
+                initialsOf(name),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = (size.value * 0.34f).sp
+            )
+        }
     }
 }
 

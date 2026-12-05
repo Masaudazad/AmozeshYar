@@ -1,11 +1,15 @@
 package com.amozeshyar.app.data
 
+import android.content.Context
+import android.util.Base64
+import com.amozeshyar.app.util.Jalali
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.io.File
 
 data class TeacherBackup(
     val format: String = TeacherBackupIO.FORMAT,
@@ -21,27 +25,31 @@ object TeacherBackupIO {
     private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
 
     fun encode(state: TeacherState): String {
+        val snapshot = exportSnapshot(state)
         return gson.toJson(
             TeacherBackup(
                 exportedAt = System.currentTimeMillis(),
-                teacher = state
+                teacher = snapshot
             )
         )
     }
 
-    fun decode(text: String): TeacherState? {
+    fun decode(text: String): TeacherState? = decode(text, null)
+
+    fun decode(text: String, context: Context?): TeacherState? {
         return try {
             val parsed = JsonParser.parseString(text)
             if (!parsed.isJsonObject) return null
             val root = unwrap(parsed.asJsonObject)
             val teacher = root.objectOrNull("teacher")
-            if (root.arrayOrNull("schools") != null ||
-                (teacher != null && !teacher.has("classes") && !teacher.has("teacherName"))
-            ) {
-                fromLegacy(root)
+            val source = if (teacher != null && (teacher.has("schools") || teacher.has("classes"))) {
+                teacher
             } else {
-                decodeNew(root)
+                root
             }
+            val state = parseState(source).also { it.ensureSchools() }
+            if (context != null) localizePhotos(context, state)
+            state
         } catch (e: Exception) {
             null
         }
@@ -55,15 +63,55 @@ object TeacherBackupIO {
         return "amoozeshyar-$name-backup.json"
     }
 
-    private fun decodeNew(root: JsonObject): TeacherState? {
-        val teacher = root.objectOrNull("teacher")
-        if (teacher != null && (teacher.has("classes") || teacher.has("teacherName"))) {
-            return gson.fromJson(teacher, TeacherState::class.java)
+    private fun exportSnapshot(state: TeacherState): TeacherState {
+        val normalized = state.copy(
+            schools = state.schools.toMutableList(),
+            classes = state.classes.toMutableList()
+        )
+        normalized.ensureSchools()
+        val exportedClasses = normalized.classes.map { exportedClass(it) }
+        val schools = normalized.schools.map { school ->
+            school.copy(classes = exportedClasses.filter { it.schoolId == school.id }.toMutableList())
+        }.toMutableList()
+        val orphan = exportedClasses.filter { item -> schools.none { s -> s.classes.any { it.id == item.id } } }
+        if (orphan.isNotEmpty()) {
+            val first = schools.first()
+            schools[0] = first.copy(classes = (first.classes + orphan).toMutableList())
         }
-        if (root.has("classes") || root.has("teacherName")) {
-            return gson.fromJson(root, TeacherState::class.java)
+        return normalized.copy(
+            schools = schools,
+            classes = mutableListOf(),
+            teacherPhotoPath = embedPhoto(normalized.teacherPhotoPath)
+        )
+    }
+
+    private fun exportedClass(classroom: ClassRoom): ClassRoom {
+        return classroom.copy(
+            students = classroom.students.map { student ->
+                student.copy(photoPath = embedPhoto(student.photoPath))
+            }.toMutableList()
+        )
+    }
+
+    private fun embedPhoto(path: String): String {
+        val value = path.trim()
+        if (value.isBlank() || value.startsWith("data:")) return value
+        val file = File(value)
+        if (!file.exists() || !file.isFile) return value
+        return runCatching {
+            val bytes = file.readBytes()
+            "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+        }.getOrDefault(value)
+    }
+
+    private fun localizePhotos(context: Context, state: TeacherState) {
+        state.teacherPhotoPath = PhotoStore.import(context, state.teacherPhotoPath, "teacher")
+        state.classes.forEach { classroom ->
+            classroom.students.forEachIndexed { index, student ->
+                val path = PhotoStore.import(context, student.photoPath, "student-${student.id.ifBlank { index.toString() }}")
+                if (path.isNotBlank()) classroom.students[index] = student.copy(photoPath = path)
+            }
         }
-        return null
     }
 
     private fun unwrap(root: JsonObject): JsonObject {
@@ -76,45 +124,88 @@ object TeacherBackupIO {
         return root
     }
 
-    private fun fromLegacy(root: JsonObject): TeacherState {
+    private fun parseState(source: JsonObject): TeacherState {
+        val teacherName = source.string("teacherName")
+            .ifBlank { source.string("name") }
+            .ifBlank { source.objectOrNull("teacher")?.string("name").orEmpty() }
+            .ifBlank { source.objectOrNull("teacher")?.string("teacherName").orEmpty() }
+        val photoRaw = source.string("teacherPhotoPath")
+            .ifBlank { source.string("teacherPhoto") }
+            .ifBlank { source.string("photo") }
+            .ifBlank { source.string("avatar") }
+        val schoolName = source.string("schoolName")
+            .ifBlank { source.objectOrNull("teacher")?.string("schoolName").orEmpty() }
         val classes = mutableListOf<ClassRoom>()
-        val schoolNames = mutableListOf<String>()
-        val schools = root.arrayOrNull("schools")
-        if (schools != null) {
-            for (schoolElement in schools) {
-                val school = schoolElement.objectOrNull() ?: continue
-                val name = school.string("name")
-                if (name.isNotBlank()) schoolNames.add(name)
-                val schoolClasses = school.arrayOrNull("classes") ?: continue
-                for (classElement in schoolClasses) {
-                    val classroom = classElement.objectOrNull() ?: continue
-                    classes.add(fromLegacyClass(classroom))
+        val schools = mutableListOf<School>()
+        val schoolRows = source.arrayOrNull("schools")
+        if (schoolRows != null) {
+            for (schoolElement in schoolRows) {
+                val schoolObject = schoolElement.objectOrNull() ?: continue
+                val schoolId = schoolObject.string("id").ifBlank { uid() }
+                val school = School(
+                    id = schoolId,
+                    name = schoolObject.string("name").ifBlank { "آموزشگاه" },
+                    icon = schoolObject.string("icon").ifBlank { "🏫" }
+                )
+                val schoolClasses = schoolObject.arrayOrNull("classes")
+                    ?: schoolObject.arrayOrNull("classrooms")
+                if (schoolClasses != null) {
+                    for (classElement in schoolClasses) {
+                        val classObject = classElement.objectOrNull() ?: continue
+                        classes.add(parseClass(classObject, schoolId))
+                    }
+                }
+                schools.add(school)
+            }
+        }
+        val defaultSchoolId = schools.firstOrNull()?.id ?: uid()
+        val topClasses = source.arrayOrNull("classes") ?: source.arrayOrNull("classrooms")
+        if (topClasses != null) {
+            for (classElement in topClasses) {
+                val classObject = classElement.objectOrNull() ?: continue
+                val schoolId = classObject.string("schoolId").ifBlank { defaultSchoolId }
+                val parsed = parseClass(classObject, schoolId)
+                if (classes.none { it.id == parsed.id }) classes.add(parsed)
+                if (schools.none { it.id == schoolId }) {
+                    schools.add(School(id = schoolId, name = schoolName.ifBlank { "آموزشگاه من" }))
                 }
             }
         }
-        if (classes.isEmpty()) {
-            val topClasses = root.arrayOrNull("classes")
-            if (topClasses != null) {
-                for (classElement in topClasses) {
-                    val classroom = classElement.objectOrNull() ?: continue
-                    classes.add(fromLegacyClass(classroom))
-                }
+        if (schools.isEmpty()) {
+            schools.add(School(id = defaultSchoolId, name = schoolName.ifBlank { "آموزشگاه من" }))
+        }
+        for (index in classes.indices) {
+            if (schools.none { it.id == classes[index].schoolId }) {
+                classes[index] = classes[index].copy(schoolId = schools.first().id)
             }
         }
-        val teacher = root.objectOrNull("teacher")
-        val teacherName = teacher?.string("name").orEmpty()
-            .ifBlank { teacher?.string("teacherName").orEmpty() }
-            .ifBlank { root.string("teacherName") }
-        val schoolName = schoolNames.distinct().joinToString("، ")
-            .ifBlank { root.string("schoolName") }
+        val appointments = mutableListOf<Appointment>()
+        val appointmentRows = source.arrayOrNull("appointments")
+        if (appointmentRows != null) {
+            for (element in appointmentRows) {
+                val row = element.objectOrNull() ?: continue
+                appointments.add(parseAppointment(row))
+            }
+        }
+        val schedule = mutableListOf<ScheduleSlot>()
+        val legacySchedule = source.arrayOrNull("schedule")
+        if (legacySchedule != null) {
+            schedule.addAll(parseSlots(legacySchedule, "", ""))
+        }
         return TeacherState(
             teacherName = teacherName,
-            schoolName = schoolName,
-            classes = classes
+            schoolName = schoolName.ifBlank { schools.firstOrNull()?.name.orEmpty() },
+            teacherPhotoPath = photoRaw,
+            schools = schools,
+            classes = classes,
+            schedule = schedule,
+            appointments = appointments,
+            connectCode = source.string("connectCode"),
+            lastSync = source.long("lastSync")
         )
     }
 
-    private fun fromLegacyClass(classroom: JsonObject): ClassRoom {
+    private fun parseClass(classroom: JsonObject, schoolId: String): ClassRoom {
         val classId = classroom.string("id").ifBlank { uid() }
         val students = mutableListOf<Student>()
         val studentRows = classroom.arrayOrNull("students")
@@ -127,7 +218,10 @@ object TeacherBackupIO {
                         name = row.string("name"),
                         code = row.string("code"),
                         phone = row.string("phone"),
-                        note = row.string("note")
+                        note = row.string("note"),
+                        photoPath = row.string("photoPath")
+                            .ifBlank { row.string("photo") }
+                            .ifBlank { row.string("avatar") }
                     )
                 )
             }
@@ -164,15 +258,25 @@ object TeacherBackupIO {
         addTermScores(classroom, classId, "term1", "نوبت اول", exams, grades)
         addTermScores(classroom, classId, "term2", "نوبت دوم", exams, grades)
 
-        val sessions = mutableMapOf<String, String>()
+        val sessions = mutableListOf<ClassSession>()
+        val sessionDates = mutableMapOf<String, String>()
         val sessionRows = classroom.arrayOrNull("sessions")
         if (sessionRows != null) {
             for (sessionElement in sessionRows) {
                 val row = sessionElement.objectOrNull() ?: continue
-                val id = row.string("id")
-                if (id.isNotBlank()) {
-                    sessions[id] = row.string("date").ifBlank { row.string("day") }
-                }
+                val id = row.string("id").ifBlank { uid() }
+                val date = row.string("date").ifBlank { row.string("day") }
+                sessionDates[id] = date
+                sessions.add(
+                    ClassSession(
+                        id = id,
+                        title = row.string("title").ifBlank { row.string("name") }.ifBlank { "جلسه" },
+                        date = date,
+                        time = row.string("time").ifBlank { row.string("startTime") },
+                        note = row.string("note"),
+                        createdAt = row.long("createdAt").takeIf { it > 0 } ?: System.currentTimeMillis()
+                    )
+                )
             }
         }
         val attendance = mutableListOf<AttendanceRecord>()
@@ -180,13 +284,14 @@ object TeacherBackupIO {
         if (attendanceRows != null && attendanceRows.isJsonObject) {
             for ((sessionId, studentStatuses) in attendanceRows.asJsonObject.entrySet()) {
                 val statuses = studentStatuses.objectOrNull() ?: continue
-                val date = sessions[sessionId].orEmpty()
+                val date = sessionDates[sessionId].orEmpty()
                 for ((studentId, statusElement) in statuses.entrySet()) {
                     attendance.add(
                         AttendanceRecord(
                             studentId = studentId,
                             status = normalizeAttendance(statusElement.stringValue()),
-                            date = date
+                            date = date,
+                            sessionId = sessionId
                         )
                     )
                 }
@@ -198,7 +303,10 @@ object TeacherBackupIO {
                     AttendanceRecord(
                         studentId = row.string("studentId").ifBlank { row.string("student_id") },
                         status = normalizeAttendance(row.string("status")),
-                        date = row.string("date")
+                        date = row.string("date"),
+                        sessionId = row.string("sessionId").ifBlank { row.string("session_id") },
+                        note = row.string("note"),
+                        documentPath = row.string("documentPath")
                     )
                 )
             }
@@ -235,6 +343,61 @@ object TeacherBackupIO {
             }
         }
 
+        val groups = mutableListOf<StudentGroup>()
+        val groupRows = classroom.arrayOrNull("groups")
+        if (groupRows != null) {
+            for (element in groupRows) {
+                val row = element.objectOrNull() ?: continue
+                val memberIds = mutableListOf<String>()
+                row.arrayOrNull("memberIds")?.forEach { item ->
+                    val value = item.stringValue()
+                    if (value.isNotBlank()) memberIds.add(value)
+                }
+                val topics = mutableListOf<GroupTopic>()
+                row.arrayOrNull("topics")?.forEach { topicElement ->
+                    val topic = topicElement.objectOrNull() ?: return@forEach
+                    topics.add(
+                        GroupTopic(
+                            id = topic.string("id").ifBlank { uid() },
+                            title = topic.string("title"),
+                            done = topic.get("done")?.let { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean } ?: false
+                        )
+                    )
+                }
+                groups.add(
+                    StudentGroup(
+                        id = row.string("id").ifBlank { uid() },
+                        name = row.string("name"),
+                        leaderId = row.string("leaderId").ifBlank { row.string("leader_id") },
+                        memberIds = memberIds,
+                        topics = topics,
+                        reward = row.double("reward")?.toInt() ?: 0,
+                        penalty = row.double("penalty")?.toInt() ?: 0,
+                        note = row.string("note")
+                    )
+                )
+            }
+        }
+
+        val tardiness = mutableListOf<TardinessRecord>()
+        val tardinessRows = classroom.arrayOrNull("tardiness")
+        if (tardinessRows != null) {
+            for (element in tardinessRows) {
+                val row = element.objectOrNull() ?: continue
+                tardiness.add(
+                    TardinessRecord(
+                        id = row.string("id").ifBlank { uid() },
+                        studentId = row.string("studentId").ifBlank { row.string("student_id") },
+                        date = row.string("date"),
+                        minutesLate = row.double("minutesLate")?.toInt() ?: 0,
+                        penalty = row.double("penalty") ?: 0.0
+                    )
+                )
+            }
+        }
+
+        val weeklySchedule = parseWeeklySchedule(classroom, classId)
+
         return ClassRoom(
             id = classId,
             name = classroom.string("name").ifBlank { "کلاس" },
@@ -242,13 +405,109 @@ object TeacherBackupIO {
             grade = classroom.string("grade"),
             teacherName = classroom.string("teacherName"),
             icon = classroom.string("icon").ifBlank { "📚" },
+            classCode = classroom.string("classCode")
+                .ifBlank { classroom.string("code") },
+            schoolId = schoolId,
             students = students,
             exams = exams,
             grades = grades,
             behaviors = behaviors,
             attendance = attendance,
+            sessions = sessions,
+            groups = groups,
+            tardiness = tardiness,
+            weeklySchedule = weeklySchedule,
+            activeTerm = classroom.string("activeTerm").ifBlank { "term1" },
             createdAt = classroom.long("createdAt")
         )
+    }
+
+    private fun parseWeeklySchedule(classroom: JsonObject, classId: String): WeeklySchedule {
+        val container = classroom.objectOrNull("weeklySchedule")
+        val rowsElement = container?.get("rows")
+            ?: container?.get("days")
+            ?: classroom.get("weeklySchedule")
+            ?: classroom.get("schedule")
+        val rows = mutableListOf<ScheduleSlot>()
+        if (rowsElement != null && rowsElement.isJsonArray) {
+            rows.addAll(parseSlots(rowsElement.asJsonArray, classId, classroom.string("name")))
+        }
+        val hoursCount = container?.double("hoursCount")?.toInt()
+            ?: container?.double("hours")?.toInt()
+            ?: 8
+        val maxSlot = rows.maxOfOrNull { it.slot } ?: hoursCount
+        return WeeklySchedule(hoursCount = maxOf(1, minOf(8, maxOf(hoursCount, maxSlot))), rows = rows)
+    }
+
+    private fun parseSlots(array: JsonArray, classId: String, className: String): List<ScheduleSlot> {
+        val rows = mutableListOf<ScheduleSlot>()
+        array.forEachIndexed { index, element ->
+            val row = element.objectOrNull() ?: return@forEachIndexed
+            val day = dayIndex(row.string("day").ifBlank { row.string("weekday") })
+            val slot = row.double("slot")?.toInt()
+                ?: row.double("hour")?.toInt()
+                ?: row.double("period")?.toInt()
+                ?: (index + 1)
+            if (day == null) return@forEachIndexed
+            rows.add(
+                ScheduleSlot(
+                    id = row.string("id").ifBlank { uid() },
+                    day = day,
+                    slot = slot.coerceIn(1, 8),
+                    start = row.string("startTime").ifBlank { row.string("start") }.ifBlank { "08:00" },
+                    end = row.string("endTime").ifBlank { row.string("end") }.ifBlank { "09:30" },
+                    title = row.string("className").ifBlank { row.string("title") }.ifBlank { className },
+                    room = row.string("room"),
+                    pattern = normalizePattern(row.string("pattern")),
+                    length = normalizeLength(row.string("length")),
+                    classId = row.string("classId").ifBlank { classId }
+                )
+            )
+        }
+        return rows
+    }
+
+    private fun parseAppointment(row: JsonObject): Appointment {
+        return Appointment(
+            id = row.string("id").ifBlank { uid() },
+            title = row.string("title"),
+            note = row.string("note"),
+            date = row.string("date"),
+            time = row.string("time").ifBlank { "10:00" },
+            createdBy = row.string("createdBy"),
+            target = row.string("target").ifBlank { "both" },
+            status = row.string("status").ifBlank { "pending" },
+            updatedAt = row.long("updatedAt"),
+            deleted = row.get("deleted")?.let { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean } ?: false
+        )
+    }
+
+    private fun dayIndex(raw: String): Int? {
+        return when (raw.trim().lowercase()) {
+            "0", "sat", "saturday", "شنبه" -> 0
+            "1", "sun", "sunday", "یکشنبه", "يكشنبه" -> 1
+            "2", "mon", "monday", "دوشنبه", "دوشنبه" -> 2
+            "3", "tue", "tuesday", "سه‌شنبه", "سه شنبه", "سشنبه" -> 3
+            "4", "wed", "wednesday", "چهارشنبه" -> 4
+            "5", "thu", "thursday", "پنجشنبه", "پنج‌شنبه" -> 5
+            "6", "fri", "friday", "جمعه" -> 6
+            else -> raw.trim().toIntOrNull()
+        }
+    }
+
+    private fun normalizePattern(raw: String): String {
+        return when (raw.trim().lowercase()) {
+            "even", "زوج" -> "even"
+            "odd", "فرد" -> "odd"
+            else -> "all"
+        }
+    }
+
+    private fun normalizeLength(raw: String): String {
+        return when (raw.trim().lowercase()) {
+            "double", "2", "دو" -> "double"
+            else -> "single"
+        }
     }
 
     private fun addTermScores(
@@ -307,7 +566,7 @@ object TeacherBackupIO {
         return when (raw.trim().lowercase()) {
             "absent", "a", "غایب" -> "absent"
             "late", "l", "تأخیر", "تاخیر" -> "late"
-            "excused", "e", "مرخصی" -> "excused"
+            "excused", "e", "مرخصی", "موجه" -> "excused"
             else -> "present"
         }
     }

@@ -106,7 +106,7 @@ fun ManagerApp(
                 val text = runCatching {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 }.getOrNull()
-                val teacher = text?.let { TeacherBackupIO.decode(it) }
+                val teacher = text?.let { TeacherBackupIO.decode(it, context) }
                 if (teacher == null) {
                     failed++
                 } else {

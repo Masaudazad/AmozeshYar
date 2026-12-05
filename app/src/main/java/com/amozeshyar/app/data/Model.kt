@@ -1,5 +1,6 @@
 package com.amozeshyar.app.data
 
+import com.amozeshyar.app.util.Jalali
 import java.util.UUID
 
 data class Student(
@@ -7,7 +8,8 @@ data class Student(
     val name: String = "",
     val code: String = "",
     val phone: String = "",
-    val note: String = ""
+    val note: String = "",
+    val photoPath: String = ""
 )
 
 data class Exam(
@@ -75,10 +77,26 @@ data class TardinessRecord(
 data class ScheduleSlot(
     val id: String = "",
     val day: Int = 0,
+    val slot: Int = 1,
     val start: String = "08:00",
     val end: String = "09:30",
     val title: String = "",
-    val room: String = ""
+    val room: String = "",
+    val pattern: String = "all",
+    val length: String = "single",
+    val classId: String = ""
+)
+
+data class WeeklySchedule(
+    var hoursCount: Int = 8,
+    val rows: MutableList<ScheduleSlot> = mutableListOf()
+)
+
+data class School(
+    val id: String = "",
+    val name: String = "",
+    val icon: String = "🏫",
+    val classes: MutableList<ClassRoom> = mutableListOf()
 )
 
 data class ClassRoom(
@@ -89,6 +107,7 @@ data class ClassRoom(
     val teacherName: String = "",
     val icon: String = "📚",
     val classCode: String = "",
+    val schoolId: String = "",
     val students: MutableList<Student> = mutableListOf(),
     val exams: MutableList<Exam> = mutableListOf(),
     val grades: MutableMap<String, MutableMap<String, Double>> = mutableMapOf(),
@@ -97,6 +116,7 @@ data class ClassRoom(
     val sessions: MutableList<ClassSession> = mutableListOf(),
     val groups: MutableList<StudentGroup> = mutableListOf(),
     val tardiness: MutableList<TardinessRecord> = mutableListOf(),
+    val weeklySchedule: WeeklySchedule = WeeklySchedule(),
     var activeTerm: String = "term1",
     val createdAt: Long = 0L
 )
@@ -128,6 +148,8 @@ data class TeacherSummary(
 data class TeacherState(
     var teacherName: String = "",
     var schoolName: String = "",
+    var teacherPhotoPath: String = "",
+    val schools: MutableList<School> = mutableListOf(),
     val classes: MutableList<ClassRoom> = mutableListOf(),
     val schedule: MutableList<ScheduleSlot> = mutableListOf(),
     val appointments: MutableList<Appointment> = mutableListOf(),
@@ -179,4 +201,39 @@ fun statusLabel(status: String): String = when (status) {
     "accepted" -> "تأییدشده"
     "declined" -> "ردشده"
     else -> "در انتظار"
+}
+
+fun TeacherState.ensureSchools() {
+    val fallbackName = schoolName.trim().ifBlank { "آموزشگاه من" }
+    if (schools.isEmpty()) {
+        schools.add(School(id = uid(), name = fallbackName, icon = "🏫"))
+    }
+    for (index in schools.indices) {
+        val school = schools[index]
+        val id = school.id.ifBlank { uid() }
+        val name = school.name.trim().ifBlank { if (index == 0) fallbackName else "آموزشگاه ${index + 1}" }
+        schools[index] = school.copy(id = id, name = name, icon = school.icon.ifBlank { "🏫" })
+    }
+    val firstId = schools.first().id
+    val ids = schools.map { it.id }.toSet()
+    for (index in classes.indices) {
+        val classroom = classes[index]
+        if (classroom.schoolId.isBlank() || classroom.schoolId !in ids) {
+            classes[index] = classroom.copy(schoolId = firstId)
+        }
+    }
+    if (schoolName.isBlank()) schoolName = schools.first().name
+}
+
+fun School.classesIn(state: TeacherState): List<ClassRoom> = state.classes.filter { it.schoolId == id }
+
+fun TeacherState.schoolOf(classroom: ClassRoom): School? = schools.find { it.id == classroom.schoolId }
+
+fun schedulePatternMatches(slot: ScheduleSlot, dateIso: String): Boolean {
+    val even = Jalali.isoToJalali(dateIso)?.getOrNull(2)?.let { it % 2 == 0 } ?: return true
+    return when (slot.pattern) {
+        "even" -> even
+        "odd" -> !even
+        else -> true
+    }
 }
