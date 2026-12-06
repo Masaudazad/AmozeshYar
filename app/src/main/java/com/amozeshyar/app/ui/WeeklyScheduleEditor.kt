@@ -228,9 +228,16 @@ private fun WeeklySlotDialog(
         Spacer(Modifier.height(10.dp))
         Text("نوع هفته", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("all" to "همه", "even" to "زوج", "odd" to "فرد").forEach { (key, label) ->
+            listOf("all" to "همه", "even" to "زوج", "odd" to "فرد", "monthly" to "ماهانه").forEach { (key, label) ->
                 FilterChip(selected = pattern == key, onClick = { pattern = key }, label = { Text(label) })
             }
+        }
+        if (pattern == "monthly") {
+            Text(
+                "ماهانه یعنی فقط اولین وقوع این روز در هر ماه شمسی.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         Spacer(Modifier.height(10.dp))
         Text("مدت", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

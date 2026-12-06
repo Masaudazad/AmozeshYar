@@ -100,6 +100,26 @@ object Jalali {
         return "${toFa(j[2])} ${MONTHS[j[1] - 1]}"
     }
 
+    fun weekdayIndex(iso: String): Int? {
+        return try {
+            val p = iso.split("-")
+            if (p.size < 3) return null
+            val cal = Calendar.getInstance()
+            cal.set(p[0].toInt(), p[1].toInt() - 1, p[2].toInt())
+            when (cal.get(Calendar.DAY_OF_WEEK)) {
+                Calendar.SATURDAY -> 0
+                Calendar.SUNDAY -> 1
+                Calendar.MONDAY -> 2
+                Calendar.TUESDAY -> 3
+                Calendar.WEDNESDAY -> 4
+                Calendar.THURSDAY -> 5
+                else -> 6
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun faWeekday(iso: String): String {
         return try {
             val p = iso.split("-")

@@ -1,6 +1,8 @@
 package com.amozeshyar.app.data
 
+import com.amozeshyar.app.util.Jalali
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -152,6 +154,18 @@ class BackupImportTest {
             id = "class-rt",
             name = "کلاس بازگشتی",
             schoolId = school.id,
+            icon = "data:image/png;base64,CLASS",
+            weeklyUnits = 2,
+            traffic = mutableListOf(
+                TrafficEvent(
+                    id = "traffic-rt",
+                    studentId = "student-rt",
+                    date = "2026-12-03",
+                    outTime = "08:05",
+                    inTime = "08:18",
+                    note = "بازگشت سریع"
+                )
+            ),
             students = mutableListOf(
                 Student(
                     id = "student-rt",
@@ -172,6 +186,7 @@ class BackupImportTest {
         )
         val state = TeacherState(
             teacherName = "استاد بازگشتی",
+            teacherPhotoPath = "data:image/png;base64,TEACHER-RT",
             schools = mutableListOf(school),
             classes = mutableListOf(classroom)
         )
@@ -179,12 +194,85 @@ class BackupImportTest {
         val restored = TeacherBackupIO.decode(TeacherBackupIO.encode(state))
         assertNotNull(restored)
         restored!!
+        assertEquals("data:image/png;base64,TEACHER-RT", restored.teacherPhotoPath)
         val student = restored.classes.first().students.first()
         assertEquals(2, student.starLevel)
         assertEquals(1, student.leaves.size)
         assertEquals("leave-rt", student.leaves.first().id)
         assertEquals("سفر", student.leaves.first().note)
         assertEquals("data:image/png;base64,CC==", student.leaves.first().certificateImage)
+        val restoredClass = restored.classes.first()
+        assertEquals(2, restoredClass.weeklyUnits)
+        assertEquals("data:image/png;base64,CLASS", restoredClass.icon)
+        assertEquals(1, restoredClass.traffic.size)
+        assertEquals("traffic-rt", restoredClass.traffic.first().id)
+        assertEquals("08:18", restoredClass.traffic.first().inTime)
+    }
+
+    @Test
+    fun importsTrafficWeeklyUnitsMonthlyPatternAndTeacherPhoto() {
+        val json = """
+            {
+              "teacherName": "استاد تردد",
+              "teacherPhoto": "data:image/png;base64,TEACHER",
+              "schools": [
+                {
+                  "name": "مدرسه تردد",
+                  "classes": [
+                    {
+                      "id": "class-traffic",
+                      "name": "ریاضی",
+                      "weeklyUnits": 3,
+                      "trafficEvents": [
+                        {
+                          "id": "traffic-1",
+                          "studentId": "student-1",
+                          "date": "2026-12-06",
+                          "out": "08:10",
+                          "in": "08:20",
+                          "note": "خروج کوتاه"
+                        }
+                      ],
+                      "weeklySchedule": {
+                        "rows": [
+                          {
+                            "day": "شنبه",
+                            "slot": 1,
+                            "startTime": "08:00",
+                            "endTime": "09:30",
+                            "pattern": "ماهانه"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val state = TeacherBackupIO.decode(json)
+        assertNotNull(state)
+        state!!
+        assertEquals("data:image/png;base64,TEACHER", state.teacherPhotoPath)
+        val classroom = state.classes.first()
+        assertEquals(3, classroom.weeklyUnits)
+        assertEquals(1, classroom.traffic.size)
+        assertEquals("08:10", classroom.traffic.first().outTime)
+        assertEquals("08:20", classroom.traffic.first().inTime)
+        assertEquals("خروج کوتاه", classroom.traffic.first().note)
+        val slot = classroom.weeklySchedule.rows.first()
+        assertEquals("monthly", slot.pattern)
+        val firstOccurrence = Jalali.jalaliToIso(1405, 9, 1)
+        val laterOccurrence = Jalali.jalaliToIso(1405, 9, 8)
+        assertTrue(schedulePatternMatches(slot, firstOccurrence))
+        assertFalse(schedulePatternMatches(slot, laterOccurrence))
+        assertEquals(13, trafficDurationMinutes("08:10", "08:23"))
+        assertEquals(0.0, trafficPenalty(7), 0.001)
+        assertEquals(0.25, trafficPenalty(8), 0.001)
+        assertEquals(0.25, trafficPenalty(10), 0.001)
+        assertEquals(0.5, trafficPenalty(11), 0.001)
+        assertEquals(0.75, trafficPenalty(14), 0.001)
     }
 
     @Test

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Lock
@@ -97,12 +99,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.amozeshyar.app.data.AppInfo
+import com.amozeshyar.app.data.AppUpdates
 import com.amozeshyar.app.data.Appointment
 import com.amozeshyar.app.data.AttendanceRecord
 import com.amozeshyar.app.data.Behavior
 import com.amozeshyar.app.data.ClassRoom
 import com.amozeshyar.app.data.Exam
 import com.amozeshyar.app.data.JsonStore
+import com.amozeshyar.app.data.PhotoStore
 import com.amozeshyar.app.data.ScheduleSlot
 import com.amozeshyar.app.data.School
 import com.amozeshyar.app.data.Student
@@ -113,6 +118,7 @@ import com.amozeshyar.app.data.WEEK_DAYS
 import com.amozeshyar.app.data.WeeklySchedule
 import com.amozeshyar.app.data.attendanceLabel
 import com.amozeshyar.app.data.classesIn
+import com.amozeshyar.app.data.currentClassIds
 import com.amozeshyar.app.data.ensureSchools
 import com.amozeshyar.app.data.schedulePatternMatches
 import com.amozeshyar.app.data.statusLabel
@@ -148,6 +154,7 @@ fun TeacherApp(
     var deletingSchool by remember { mutableStateOf<School?>(null) }
     var pickerMode by remember { mutableStateOf<String?>(null) }
     var overlay by remember { mutableStateOf<TeacherOverlay?>(null) }
+    var showWhatsNew by remember { mutableStateOf(AppUpdates.shouldShow(context)) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val online = CloudSync.isValidCode(state.connectCode)
 
@@ -219,11 +226,18 @@ fun TeacherApp(
         }
     }
 
+    if (showWhatsNew) {
+        WhatsNewDialog(onDismiss = { showWhatsNew = false })
+    }
+
     if (overlay != null) {
         when (overlay) {
             TeacherOverlay.THEME -> ThemeSettingsScreen { overlay = null }
             TeacherOverlay.ABOUT -> AboutDeveloperScreen { overlay = null }
-            TeacherOverlay.GUIDE -> GuideScreen { overlay = null }
+            TeacherOverlay.GUIDE -> GuideScreen(
+                onBack = { overlay = null },
+                onOpenWhatsNew = { showWhatsNew = true }
+            )
             TeacherOverlay.SUPPORT -> SupportScreen { overlay = null }
             null -> {}
         }
@@ -289,6 +303,7 @@ fun TeacherApp(
                 onSettings = { tab = 4; closeDrawer() },
                 onTheme = { openOverlay(TeacherOverlay.THEME) },
                 onGuide = { openOverlay(TeacherOverlay.GUIDE) },
+                onWhatsNew = { closeDrawer(); showWhatsNew = true },
                 onQuickBackup = {
                     closeDrawer()
                     exportLauncher.launch(TeacherBackupIO.fileName(store.value))
@@ -448,6 +463,7 @@ fun TeacherApp(
                         onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         onOpenTheme = { overlay = TeacherOverlay.THEME },
                         onOpenGuide = { overlay = TeacherOverlay.GUIDE },
+                        onOpenWhatsNew = { showWhatsNew = true },
                         onOpenAbout = { overlay = TeacherOverlay.ABOUT }
                     )
                 }
@@ -526,6 +542,7 @@ private fun TeacherDrawer(
     onSettings: () -> Unit,
     onTheme: () -> Unit,
     onGuide: () -> Unit,
+    onWhatsNew: () -> Unit,
     onQuickBackup: () -> Unit,
     onAbout: () -> Unit,
     onSupport: () -> Unit,
@@ -564,6 +581,7 @@ private fun TeacherDrawer(
                 item { DrawerItem(Icons.Filled.Settings, "تنظیمات", onSettings) }
                 item { DrawerItem(Icons.Filled.Palette, "تم و رنگ", onTheme) }
                 item { DrawerItem(Icons.Filled.MenuBook, "راهنما", onGuide) }
+                item { DrawerItem(Icons.Filled.Info, "چه چیزی جدید است؟", onWhatsNew) }
                 item { DrawerItem(Icons.Filled.Refresh, "پشتیبان‌گیری سریع", onQuickBackup) }
                 item { DrawerItem(Icons.Filled.Info, "درباره توسعه‌دهنده", onAbout) }
                 item { DrawerItem(Icons.Filled.SupportAgent, "پشتیبانی", onSupport) }
@@ -571,7 +589,7 @@ private fun TeacherDrawer(
                 item { DrawerItem(Icons.Filled.Lock, "قفل برنامه", onLock) }
                 item {
                     Text(
-                        "آموزشیار • نسخه ۵.۱ Native",
+                        AppInfo.label,
                         modifier = Modifier.padding(20.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -710,10 +728,12 @@ private fun ClassPickerScreen(
                     )
                 }
             } else {
+                val currentIds = state.currentClassIds(Jalali.todayIso(), currentClockText())
                 items(state.classes, key = { it.id }) { classroom ->
                     TeacherClassCard(
                         classroom = classroom,
-                        onClick = { onSelect(classroom.id) }
+                        onClick = { onSelect(classroom.id) },
+                        highlight = classroom.id in currentIds
                     )
                 }
             }
@@ -734,6 +754,7 @@ private fun TeacherHome(
     val studentsCount = classes.sumOf { it.students.size }
     val pending = state.appointments.count { it.status == "pending" }
     val today = Jalali.todayIso()
+    val currentIds = state.currentClassIds(today, currentClockText())
     val todayAppointments = state.appointments.filter { it.date == today }
     val upcoming = state.appointments
         .filter { it.date >= today }
@@ -888,7 +909,8 @@ private fun TeacherHome(
                 TeacherClassCard(
                     classroom = classroom,
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    onClick = { onOpenClass(classroom.id) }
+                    onClick = { onOpenClass(classroom.id) },
+                    highlight = classroom.id in currentIds
                 )
             }
         }
@@ -926,6 +948,7 @@ private fun TeacherClasses(
     onMoveSchool: (School, Int) -> Unit
 ) {
     val schools = state.schools.toList()
+    val currentIds = state.currentClassIds(Jalali.todayIso(), currentClockText())
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
@@ -955,13 +978,18 @@ private fun TeacherClasses(
         } else {
             schools.forEachIndexed { schoolIndex, school ->
                 val classes = state.classes.filter { it.schoolId == school.id }
+                val schoolHighlight = classes.any { it.id in currentIds }
                 item(key = "school-${school.id}") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (schoolHighlight) Color(0xFFDCFCE7)
+                            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        ),
+                        border = if (schoolHighlight) BorderStroke(2.dp, Color(0xFF39FF14)) else null
                     ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(school.icon.ifBlank { "🏫" }, fontSize = 24.sp)
+                            EntityIcon(school.icon, 34.dp, 24.sp)
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(school.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -1020,7 +1048,8 @@ private fun TeacherClasses(
                             onEdit = { onEditClass(classroom) },
                             onDelete = { onDeleteClass(classroom) },
                             onMoveUp = if (classIndex > 0) ({ onMoveClass(classroom, -1) }) else null,
-                            onMoveDown = if (classIndex < classes.lastIndex) ({ onMoveClass(classroom, 1) }) else null
+                            onMoveDown = if (classIndex < classes.lastIndex) ({ onMoveClass(classroom, 1) }) else null,
+                            highlight = classroom.id in currentIds
                         )
                     }
                 }
@@ -1037,15 +1066,19 @@ fun TeacherClassCard(
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onMoveUp: (() -> Unit)? = null,
-    onMoveDown: (() -> Unit)? = null
+    onMoveDown: (() -> Unit)? = null,
+    highlight: Boolean = false
 ) {
     Card(
         modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        colors = CardDefaults.cardColors(
+            containerColor = if (highlight) Color(0xFFDCFCE7) else MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (highlight) 4.dp else 1.dp),
+        border = if (highlight) BorderStroke(2.dp, Color(0xFF39FF14)) else null
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -1055,7 +1088,7 @@ fun TeacherClassCard(
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Text(classroom.icon.ifBlank { "📚" }, fontSize = 26.sp)
+                EntityIcon(classroom.icon, 44.dp, 26.sp)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -1164,8 +1197,19 @@ private fun ClassFormDialog(
     var subject by remember { mutableStateOf(existing?.subject ?: "") }
     var grade by remember { mutableStateOf(existing?.grade ?: "") }
     var icon by remember { mutableStateOf(existing?.icon ?: "📚") }
+    var units by remember { mutableStateOf((existing?.weeklyUnits ?: 1).toString()) }
     var weeklySchedule by remember { mutableStateOf(existing?.weeklySchedule ?: WeeklySchedule()) }
     val icons = listOf("📚", "🧮", "🧪", "🌍", "🎨", "💻", "📖", "🎵", "⚽", "🧠")
+    val context = LocalContext.current
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val bitmap = PhotoStore.loadBitmap(context, uri)
+            val path = bitmap?.let { PhotoStore.saveBitmap(context, it, "class-icon") }
+            if (path != null) icon = path
+        }
+    }
+    val activeRows = weeklySchedule.rows.count { it.title.isNotBlank() }
+    val targetUnits = units.toIntOrNull()?.coerceAtLeast(1) ?: 1
 
     FormDialog(
         title = if (existing == null) "کلاس جدید" else "ویرایش کلاس",
@@ -1182,7 +1226,8 @@ private fun ClassFormDialog(
                     grade = grade.trim(),
                     icon = icon,
                     schoolId = base.schoolId.ifBlank { schoolId },
-                    weeklySchedule = weeklySchedule
+                    weeklySchedule = weeklySchedule,
+                    weeklyUnits = targetUnits
                 )
             )
         }
@@ -1194,8 +1239,24 @@ private fun ClassFormDialog(
         AppTextField(subject, { subject = it }, "درس")
         Spacer(Modifier.height(10.dp))
         AppTextField(grade, { grade = it }, "پایه / گروه")
+        Spacer(Modifier.height(10.dp))
+        AppTextField(
+            units,
+            { units = it.filter { ch -> ch.isDigit() }.take(2) },
+            "تعداد واحد / جلسات هفتگی موردنیاز",
+            keyboardType = KeyboardType.Number
+        )
         Spacer(Modifier.height(12.dp))
-        Text("آیکون کلاس", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            EntityIcon(icon, 42.dp, 24.sp)
+            Spacer(Modifier.width(8.dp))
+            Text("آیکون کلاس", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { gallery.launch("image/*") }, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("از گالری")
+            }
+        }
         Spacer(Modifier.height(6.dp))
         Row(
             Modifier
@@ -1210,6 +1271,19 @@ private fun ClassFormDialog(
                     label = { Text(item, fontSize = 20.sp) }
                 )
             }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "تعداد واحد: ${toFa(targetUnits)} • ردیف‌های فعال برنامه: ${toFa(activeRows)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (activeRows != targetUnits) {
+            Text(
+                "تعداد ردیف‌های فعال با تعداد واحد برابر نیست؛ فقط یک هشدار است و ساعت‌ها آزاد می‌مانند.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFB45309)
+            )
         }
         Spacer(Modifier.height(14.dp))
         WeeklyScheduleEditor(
@@ -1229,6 +1303,14 @@ private fun SchoolFormDialog(
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var icon by remember { mutableStateOf(existing?.icon ?: "🏫") }
     val icons = listOf("🏫", "🏢", "🎓", "📚", "🧪", "💻", "🎨", "🌍")
+    val context = LocalContext.current
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val bitmap = PhotoStore.loadBitmap(context, uri)
+            val path = bitmap?.let { PhotoStore.saveBitmap(context, it, "school-icon") }
+            if (path != null) icon = path
+        }
+    }
 
     FormDialog(
         title = if (existing == null) "آموزشگاه جدید" else "ویرایش آموزشگاه",
@@ -1241,7 +1323,16 @@ private fun SchoolFormDialog(
     ) {
         AppTextField(name, { name = it }, "نام آموزشگاه")
         Spacer(Modifier.height(12.dp))
-        Text("آیکون آموزشگاه", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            EntityIcon(icon, 42.dp, 24.sp)
+            Spacer(Modifier.width(8.dp))
+            Text("آیکون آموزشگاه", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { gallery.launch("image/*") }, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("از گالری")
+            }
+        }
         Spacer(Modifier.height(6.dp))
         Row(
             Modifier
@@ -1323,7 +1414,7 @@ private fun ClassDetailScreen(
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(classroom.icon.ifBlank { "📚" }, fontSize = 22.sp)
+                    EntityIcon(classroom.icon, 38.dp, 22.sp)
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -1399,7 +1490,7 @@ private fun ClassDetailScreen(
                     initialSessionId = attendanceSessionId,
                     onOpenSessions = { tab = 2 }
                 )
-                4 -> TardinessTab(store, classroom)
+                4 -> TrafficTab(store, classroom)
                 5 -> GradesTab(
                     store = store,
                     classroom = classroom,
@@ -2251,6 +2342,7 @@ private fun TeacherMore(
     onImport: () -> Unit,
     onOpenTheme: () -> Unit,
     onOpenGuide: () -> Unit,
+    onOpenWhatsNew: () -> Unit,
     onOpenAbout: () -> Unit
 ) {
     var showProfile by remember { mutableStateOf(false) }
@@ -2331,6 +2423,12 @@ private fun TeacherMore(
                     )
                     MoreRow(
                         Icons.Filled.Info,
+                        "چه چیزی جدید است؟",
+                        "تغییرات نسخه ${toFa(AppInfo.versionName)}",
+                        onOpenWhatsNew
+                    )
+                    MoreRow(
+                        Icons.Filled.Info,
                         "درباره سازنده",
                         "محمدحسین فهیمی‌آزاد • دبیر شیمی",
                         onOpenAbout
@@ -2378,6 +2476,8 @@ private fun TeacherMore(
         ProfileDialog(
             name = state.teacherName,
             school = state.schoolName,
+            photoPath = state.teacherPhotoPath,
+            onPhotoChange = { path -> store.update { it.teacherPhotoPath = path } },
             onDismiss = { showProfile = false },
             onSave = { name, school ->
                 store.update {
@@ -2394,21 +2494,86 @@ private fun TeacherMore(
 fun ProfileDialog(
     name: String,
     school: String,
+    photoPath: String = "",
+    onPhotoChange: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (String, String) -> Unit
 ) {
+    val context = LocalContext.current
     var nameValue by remember { mutableStateOf(name) }
     var schoolValue by remember { mutableStateOf(school) }
+    var photoValue by remember(photoPath) { mutableStateOf(photoPath) }
+    var cropSource by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        if (bitmap != null) cropSource = bitmap
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val bitmap = PhotoStore.loadBitmap(context, uri)
+            if (bitmap != null) cropSource = bitmap
+        }
+    }
 
     FormDialog(
         title = "پروفایل",
         onDismiss = onDismiss,
         onConfirm = { onSave(nameValue.trim(), schoolValue.trim()) }
     ) {
+        if (onPhotoChange != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(nameValue.ifBlank { "استاد" }, 78.dp, photoValue)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { gallery.launch("image/*") }, shape = RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("از گالری")
+                    }
+                    OutlinedButton(onClick = { camera.launch(null) }, shape = RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("دوربین")
+                    }
+                }
+            }
+            if (photoValue.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        photoValue = ""
+                        onPhotoChange("")
+                    }
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("حذف عکس پروفایل", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         AppTextField(nameValue, { nameValue = it }, "نام و نام خانوادگی")
         Spacer(Modifier.height(10.dp))
         AppTextField(schoolValue, { schoolValue = it }, "نام آموزشگاه")
     }
+
+    cropSource?.let { source ->
+        CropPhotoDialog(
+            bitmap = source,
+            onDismiss = { cropSource = null },
+            onCropped = { cropped ->
+                val path = PhotoStore.saveBitmap(context, cropped, "teacher")
+                if (path != null) {
+                    photoValue = path
+                    onPhotoChange?.invoke(path)
+                }
+                cropSource = null
+            }
+        )
+    }
+}
+
+private fun currentClockText(): String {
+    val now = Calendar.getInstance()
+    return String.format("%02d:%02d", now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE))
 }
 
 private fun currentWeekdayIndex(): Int {

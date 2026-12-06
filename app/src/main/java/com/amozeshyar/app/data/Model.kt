@@ -86,6 +86,16 @@ data class TardinessRecord(
     val penalty: Double = 0.0
 )
 
+data class TrafficEvent(
+    val id: String = "",
+    val studentId: String = "",
+    val date: String = "",
+    val outTime: String = "",
+    val inTime: String = "",
+    val note: String = "",
+    val createdAt: Long = 0L
+)
+
 data class ScheduleSlot(
     val id: String = "",
     val day: Int = 0,
@@ -128,7 +138,9 @@ data class ClassRoom(
     val sessions: MutableList<ClassSession> = mutableListOf(),
     val groups: MutableList<StudentGroup> = mutableListOf(),
     val tardiness: MutableList<TardinessRecord> = mutableListOf(),
+    val traffic: MutableList<TrafficEvent> = mutableListOf(),
     val weeklySchedule: WeeklySchedule = WeeklySchedule(),
+    val weeklyUnits: Int = 1,
     var activeTerm: String = "term1",
     val createdAt: Long = 0L
 )
@@ -242,10 +254,46 @@ fun School.classesIn(state: TeacherState): List<ClassRoom> = state.classes.filte
 fun TeacherState.schoolOf(classroom: ClassRoom): School? = schools.find { it.id == classroom.schoolId }
 
 fun schedulePatternMatches(slot: ScheduleSlot, dateIso: String): Boolean {
-    val even = Jalali.isoToJalali(dateIso)?.getOrNull(2)?.let { it % 2 == 0 } ?: return true
+    val dayOfMonth = Jalali.isoToJalali(dateIso)?.getOrNull(2) ?: return true
+    val even = dayOfMonth % 2 == 0
     return when (slot.pattern) {
         "even" -> even
         "odd" -> !even
+        "monthly" -> dayOfMonth <= 7
         else -> true
     }
+}
+
+fun trafficDurationMinutes(outTime: String, inTime: String?, fallbackNow: String? = null): Int {
+    val start = minutesOfDay(outTime) ?: return 0
+    val end = minutesOfDay(inTime.orEmpty()) ?: minutesOfDay(fallbackNow.orEmpty()) ?: return 0
+    return (end - start).coerceAtLeast(0)
+}
+
+fun trafficPenalty(minutes: Int): Double {
+    if (minutes <= 7) return 0.0
+    val steps = ((minutes - 8) / 3) + 1
+    return steps * 0.25
+}
+
+fun minutesOfDay(value: String): Int? {
+    val parts = value.trim().split(":")
+    if (parts.size < 2) return null
+    val hour = parts[0].toIntOrNull() ?: return null
+    val minute = parts[1].toIntOrNull() ?: return null
+    if (hour !in 0..23 || minute !in 0..59) return null
+    return hour * 60 + minute
+}
+
+fun TeacherState.currentClassIds(dateIso: String, nowTime: String): Set<String> {
+    val day = Jalali.weekdayIndex(dateIso) ?: return emptySet()
+    val now = minutesOfDay(nowTime) ?: return emptySet()
+    return classes.filter { classroom ->
+        classroom.weeklySchedule.rows.any { row ->
+            row.day == day &&
+                schedulePatternMatches(row, dateIso) &&
+                minutesOfDay(row.start)?.let { now >= it } == true &&
+                minutesOfDay(row.end)?.let { now <= it } == true
+        }
+    }.map { it.id }.toSet()
 }

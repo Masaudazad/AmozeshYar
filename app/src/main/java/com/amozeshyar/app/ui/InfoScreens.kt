@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -39,6 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.amozeshyar.app.data.AppInfo
+import com.amozeshyar.app.data.AppUpdates
 import com.amozeshyar.app.util.toFa
 
 private const val SUPPORT_PHONE = "09151595305"
@@ -161,7 +165,7 @@ fun AboutDeveloperScreen(onBack: () -> Unit) {
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "آموزشیار نسخه Native 5.1 است؛ بازنویسی کامل برنامه با Jetpack Compose برای مدیریت کلاس، حضور و غیاب، نمرات، رفتار و کارنامه فراگیران.",
+                            "آموزشیار نسخه Native ${toFa(AppInfo.versionName)} است؛ بازنویسی کامل برنامه با Jetpack Compose برای مدیریت کلاس، حضور و غیاب، نمرات، رفتار و کارنامه فراگیران.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -278,7 +282,45 @@ fun SupportScreen(onBack: () -> Unit) {
 }
 
 @Composable
-fun GuideScreen(onBack: () -> Unit) {
+fun WhatsNewDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val close = {
+        AppUpdates.markSeen(context)
+        onDismiss()
+    }
+    Dialog(onDismissRequest = close) {
+        Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.padding(20.dp)) {
+                Text(
+                    "چه چیزی جدید است؟",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    AppInfo.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(14.dp))
+                AppUpdates.changelog.forEach { item ->
+                    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+                        Text("•", color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.size(8.dp))
+                        Text(item, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = close, modifier = Modifier.fillMaxWidth()) {
+                    Text("متوجه شدم")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GuideScreen(onBack: () -> Unit, onOpenWhatsNew: () -> Unit = {}) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -296,6 +338,31 @@ fun GuideScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(
+                            "راهنمای نسخه ${toFa(AppInfo.versionName)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "این راهنما همراه با هر نسخه به‌روزرسانی می‌شود.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = onOpenWhatsNew, shape = RoundedCornerShape(12.dp)) {
+                            Text("دیدن تغییرات این نسخه")
+                        }
+                    }
+                }
+            }
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -330,7 +397,9 @@ fun GuideScreen(onBack: () -> Unit) {
             item { GuideStep("۴", "نمرات و آزمون‌ها", "در تب نمرات، آزمون جدید بسازید و نمره هر فراگیر را وارد کنید. میانگین‌ها خودکار محاسبه می‌شوند.") }
             item { GuideStep("۵", "گزارش رفتار", "در تب رفتار، رفتار مثبت یا نیازمند پیگیری را با توضیح کوتاه ثبت کنید.") }
             item { GuideStep("۶", "پشتیبان‌گیری", "از بخش تنظیمات، پشتیبان JSON بگیرید. همین فایل را می‌توانید در نسخه مدیر ایمپورت کنید.") }
-            item { GuideStep("۷", "فعال‌سازی", "شناسه دستگاه را از صفحه فعال‌سازی کپی کنید و برای پشتیبانی بفرستید تا کد فعال‌سازی صادر شود.") }
+            item { GuideStep("۷", "تردد کلاسی", "در تب «تردد کلاسی»، خروج و برگشت فراگیر را با ساعت ثبت کنید؛ جریمه از ۸ دقیقه به بعد محاسبه می‌شود و تاریخچه قابل ویرایش است.") }
+            item { GuideStep("۸", "برنامه ماهانه", "در برنامه هفتگی، الگوی «ماهانه» یعنی فقط اولین وقوع آن روز در هر ماه. تعداد واحد را هم در فرم کلاس جدا از ساعت‌ها تنظیم کنید.") }
+            item { GuideStep("۹", "فعال‌سازی", "شناسه دستگاه را از صفحه فعال‌سازی کپی کنید و برای پشتیبانی بفرستید تا کد فعال‌سازی صادر شود.") }
         }
     }
 }

@@ -71,7 +71,10 @@ object TeacherBackupIO {
         normalized.ensureSchools()
         val exportedClasses = normalized.classes.map { exportedClass(it) }
         val schools = normalized.schools.map { school ->
-            school.copy(classes = exportedClasses.filter { it.schoolId == school.id }.toMutableList())
+            school.copy(
+                icon = embedPhoto(school.icon),
+                classes = exportedClasses.filter { it.schoolId == school.id }.toMutableList()
+            )
         }.toMutableList()
         val orphan = exportedClasses.filter { item -> schools.none { s -> s.classes.any { it.id == item.id } } }
         if (orphan.isNotEmpty()) {
@@ -87,6 +90,7 @@ object TeacherBackupIO {
 
     private fun exportedClass(classroom: ClassRoom): ClassRoom {
         return classroom.copy(
+            icon = embedPhoto(classroom.icon),
             students = classroom.students.map { student ->
                 student.copy(
                     photoPath = embedPhoto(student.photoPath),
@@ -111,8 +115,19 @@ object TeacherBackupIO {
 
     private fun localizePhotos(context: Context, state: TeacherState) {
         state.teacherPhotoPath = PhotoStore.import(context, state.teacherPhotoPath, "teacher")
-        state.classes.forEach { classroom ->
-            classroom.students.forEachIndexed { index, student ->
+        state.schools.forEachIndexed { index, school ->
+            if (isPhotoValue(school.icon)) {
+                val path = PhotoStore.import(context, school.icon, "school-${school.id.ifBlank { index.toString() }}")
+                if (path.isNotBlank()) state.schools[index] = school.copy(icon = path)
+            }
+        }
+        state.classes.forEachIndexed { classIndex, classroom ->
+            var working = classroom
+            if (isPhotoValue(classroom.icon)) {
+                val path = PhotoStore.import(context, classroom.icon, "class-${classroom.id.ifBlank { classIndex.toString() }}")
+                if (path.isNotBlank()) working = working.copy(icon = path)
+            }
+            working.students.forEachIndexed { index, student ->
                 val path = PhotoStore.import(context, student.photoPath, "student-${student.id.ifBlank { index.toString() }}")
                 val leaves = student.leaves.mapIndexed { leaveIndex, leave ->
                     val certificate = PhotoStore.import(
@@ -123,10 +138,19 @@ object TeacherBackupIO {
                     leave.copy(certificateImage = certificate.ifBlank { leave.certificateImage })
                 }.toMutableList()
                 if (path.isNotBlank() || leaves != student.leaves) {
-                    classroom.students[index] = student.copy(photoPath = path, leaves = leaves)
+                    working.students[index] = student.copy(photoPath = path, leaves = leaves)
                 }
             }
+            state.classes[classIndex] = working
         }
+    }
+
+    private fun isPhotoValue(value: String): Boolean {
+        val trimmed = value.trim()
+        return trimmed.startsWith("data:") ||
+            trimmed.startsWith("content://") ||
+            trimmed.startsWith("file://") ||
+            File(trimmed).isAbsolute
     }
 
     private fun unwrap(root: JsonObject): JsonObject {
@@ -433,6 +457,25 @@ object TeacherBackupIO {
             }
         }
 
+        val traffic = mutableListOf<TrafficEvent>()
+        val trafficRows = classroom.arrayOrNull("traffic") ?: classroom.arrayOrNull("trafficEvents")
+        if (trafficRows != null) {
+            for (element in trafficRows) {
+                val row = element.objectOrNull() ?: continue
+                traffic.add(
+                    TrafficEvent(
+                        id = row.string("id").ifBlank { uid() },
+                        studentId = row.string("studentId").ifBlank { row.string("student_id") },
+                        date = row.string("date"),
+                        outTime = row.string("outTime").ifBlank { row.string("out") },
+                        inTime = row.string("inTime").ifBlank { row.string("in") },
+                        note = row.string("note"),
+                        createdAt = row.long("createdAt").takeIf { it > 0 } ?: System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+
         val weeklySchedule = parseWeeklySchedule(classroom, classId)
 
         return ClassRoom(
@@ -453,7 +496,12 @@ object TeacherBackupIO {
             sessions = sessions,
             groups = groups,
             tardiness = tardiness,
+            traffic = traffic,
             weeklySchedule = weeklySchedule,
+            weeklyUnits = (classroom.double("weeklyUnits")
+                ?: classroom.double("units")
+                ?: classroom.double("weeklySessions")
+                ?: 1.0).toInt().coerceAtLeast(1),
             activeTerm = classroom.string("activeTerm").ifBlank { "term1" },
             createdAt = classroom.long("createdAt")
         )
@@ -536,6 +584,7 @@ object TeacherBackupIO {
         return when (raw.trim().lowercase()) {
             "even", "زوج" -> "even"
             "odd", "فرد" -> "odd"
+            "monthly", "month", "ماهانه", "ماهیانه" -> "monthly"
             else -> "all"
         }
     }

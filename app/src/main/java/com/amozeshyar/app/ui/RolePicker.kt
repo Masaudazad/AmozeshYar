@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.amozeshyar.app.data.AppInfo
 import com.amozeshyar.app.license.LicenseManager
 import com.amozeshyar.app.license.LicenseStatus
 
@@ -158,7 +159,7 @@ fun RolePicker(
         }
 
         Text(
-            "نسخه Native 5.1 • سرعت و امنیت بالاتر از نسخه وب",
+            "نسخه Native ${com.amozeshyar.app.util.toFa(AppInfo.versionName)} • سرعت و امنیت بالاتر از نسخه وب",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier

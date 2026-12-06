@@ -54,12 +54,14 @@ import com.amozeshyar.app.data.Exam
 import com.amozeshyar.app.data.GroupTopic
 import com.amozeshyar.app.data.JsonStore
 import com.amozeshyar.app.data.StudentGroup
-import com.amozeshyar.app.data.TardinessRecord
 import com.amozeshyar.app.data.TeacherState
+import com.amozeshyar.app.data.TrafficEvent
+import com.amozeshyar.app.data.trafficDurationMinutes
+import com.amozeshyar.app.data.trafficPenalty
 import com.amozeshyar.app.data.uid
 import com.amozeshyar.app.util.Jalali
 import com.amozeshyar.app.util.toFa
-import kotlin.math.ceil
+import java.util.Calendar
 
 @Composable
 fun GroupsTab(store: JsonStore<TeacherState>, classroom: ClassRoom) {
@@ -329,10 +331,40 @@ private fun GroupFormDialog(
 }
 
 @Composable
-fun TardinessTab(store: JsonStore<TeacherState>, classroom: ClassRoom) {
+fun TrafficTab(store: JsonStore<TeacherState>, classroom: ClassRoom) {
     var date by remember { mutableStateOf(Jalali.todayIso()) }
+    var editing by remember { mutableStateOf<TrafficEvent?>(null) }
+    var deleting by remember { mutableStateOf<TrafficEvent?>(null) }
+    var clearingDay by remember { mutableStateOf(false) }
     val students = classroom.students.toList()
-    val records = classroom.tardiness.filter { it.date == date }
+    val records = classroom.traffic.filter { it.date == date }.sortedBy { it.outTime }
+    val now = currentClock()
+    val openRecords = records.filter { it.inTime.isBlank() }
+    val outsideIds = openRecords.map { it.studentId }.toSet()
+    val totalPenalty = records.sumOf { trafficPenalty(trafficDurationMinutes(it.outTime, it.inTime, now)) }
+
+    fun addEvent(student: com.amozeshyar.app.data.Student) {
+        store.update { s ->
+            val cc = s.classes.find { it.id == classroom.id } ?: return@update
+            cc.traffic.add(
+                TrafficEvent(
+                    id = uid(),
+                    studentId = student.id,
+                    date = date,
+                    outTime = currentClock(),
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun finishEvent(event: TrafficEvent) {
+        store.update { s ->
+            val cc = s.classes.find { it.id == classroom.id } ?: return@update
+            val index = cc.traffic.indexOfFirst { it.id == event.id }
+            if (index >= 0) cc.traffic[index] = cc.traffic[index].copy(inTime = currentClock())
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -348,13 +380,22 @@ fun TardinessTab(store: JsonStore<TeacherState>, classroom: ClassRoom) {
                     JalaliDateField("تاریخ تردد", date, { date = it })
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "پنجره مجاز ۷ دقیقه است؛ بعد از آن هر ۱٫۵ دقیقه تأخیر یک جریمه محاسبه می‌شود.",
+                        "تا ۷ دقیقه بدون جریمه؛ ۸ تا ۱۰ دقیقه ۰٫۲۵، ۱۱ تا ۱۳ دقیقه ۰٫۵ و به همین ترتیب هر ۳ دقیقه ۰٫۲۵ اضافه می‌شود.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
-                    val total = records.sumOf { it.penalty }
-                    Pill("مجموع جریمه ${toFa(formatNumber(total))}", Color(0xFFB45309))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Pill("${toFa(outsideIds.size)} خارج", Color(0xFFB45309))
+                        Pill("${toFa(records.size)} رویداد", Color(0xFF0891B2))
+                        Pill("جریمه ${toFa(formatNumber(totalPenalty))}", Color(0xFFB91C1C))
+                    }
+                    if (records.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(onClick = { clearingDay = true }) {
+                            Text("پاک کردن رکوردهای این روز", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
         }
@@ -362,57 +403,214 @@ fun TardinessTab(store: JsonStore<TeacherState>, classroom: ClassRoom) {
             item { EmptyState("⏱️", "فراگیری نیست", "ابتدا فراگیران کلاس را اضافه کنید.") }
         } else {
             items(students, key = { it.id }) { student ->
-                val record = records.find { it.studentId == student.id }
-                var minutes by remember(record?.minutesLate, date, student.id) {
-                    mutableStateOf((record?.minutesLate ?: 0).toString())
-                }
+                val studentEvents = records.filter { it.studentId == student.id }
+                val open = studentEvents.lastOrNull { it.inTime.isBlank() }
+                val latest = studentEvents.lastOrNull()
+                val active = open ?: latest
+                val duration = active?.let { trafficDurationMinutes(it.outTime, it.inTime, now) } ?: 0
+                val penalty = trafficPenalty(duration)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(student.name, 38.dp, student.photoPath)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(student.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val penalty = if ((minutes.toIntOrNull() ?: 0) <= 7) 0 else ceil(((minutes.toIntOrNull() ?: 0) - 7) / 1.5).toInt()
+                    Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(student.name, 38.dp, student.photoPath)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(student.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    when {
+                                        open != null -> "خارج از ${toFa(open.outTime)} • ${toFa(duration)} دقیقه"
+                                        latest != null -> "آخرین تردد ${toFa(latest.outTime)} تا ${toFa(latest.inTime)} • ${toFa(duration)} دقیقه"
+                                        else -> "ترددی برای این روز ثبت نشده"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (open != null) Color(0xFFB45309) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Pill(
+                                if (open != null) "خارج" else if (latest != null) "ثبت‌شده" else "داخل",
+                                if (open != null) Color(0xFFB45309) else Color(0xFF15803D)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (open != null) {
+                                Button(onClick = { finishEvent(open) }, shape = RoundedCornerShape(12.dp)) {
+                                    Text("ثبت برگشت")
+                                }
+                            } else {
+                                Button(onClick = { addEvent(student) }, shape = RoundedCornerShape(12.dp)) {
+                                    Text("ثبت خروج")
+                                }
+                            }
+                            if (active != null) {
+                                OutlinedButton(
+                                    onClick = { editing = active },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) { Text("ویرایش") }
+                            }
+                        }
+                        if (active != null) {
+                            Spacer(Modifier.height(6.dp))
                             Text(
-                                if (penalty > 0) "جریمه ${toFa(penalty)}" else "بدون جریمه",
+                                "جریمه این تردد: ${toFa(formatNumber(penalty))}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (penalty > 0) Color(0xFFB91C1C) else Color(0xFF15803D)
                             )
+                            if (active.note.isNotBlank()) {
+                                Text(
+                                    active.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        OutlinedTextField(
-                            value = minutes,
-                            onValueChange = { raw ->
-                                minutes = raw.filter { it.isDigit() }.take(3)
-                                val value = minutes.toIntOrNull() ?: 0
-                                val penalty = if (value <= 7) 0.0 else ceil((value - 7) / 1.5)
-                                store.update { s ->
-                                    val cc = s.classes.find { it.id == classroom.id } ?: return@update
-                                    cc.tardiness.removeAll { it.studentId == student.id && it.date == date }
-                                    cc.tardiness.add(
-                                        TardinessRecord(
-                                            id = uid(),
-                                            studentId = student.id,
-                                            date = date,
-                                            minutesLate = value,
-                                            penalty = penalty
-                                        )
-                                    )
-                                }
-                            },
-                            modifier = Modifier.width(92.dp),
-                            singleLine = true,
-                            label = { Text("دقیقه") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(12.dp)
-                        )
+                    }
+                }
+            }
+        }
+        item {
+            Text(
+                "تاریخچه تردد",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+        }
+        val history = classroom.traffic.sortedWith(compareByDescending<TrafficEvent> { it.date }.thenByDescending { it.outTime }).take(40)
+        if (history.isEmpty()) {
+            item { EmptyState("📋", "تاریخچه‌ای نیست", "با ثبت خروج و برگشت، تاریخچه این کلاس ساخته می‌شود.") }
+        } else {
+            items(history, key = { "history-${it.id}" }) { event ->
+                val studentName = students.find { it.id == event.studentId }?.name ?: "فراگیر"
+                val duration = trafficDurationMinutes(event.outTime, event.inTime)
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    )
+                ) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("$studentName • ${Jalali.faJalaliShort(event.date)}", fontWeight = FontWeight.Bold)
+                            Text(
+                                "${toFa(event.outTime)} تا ${if (event.inTime.isBlank()) "بدون برگشت" else toFa(event.inTime)} • ${toFa(duration)} دقیقه",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { editing = event }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Edit, contentDescription = "ویرایش", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { deleting = event }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
         }
     }
+
+    editing?.let { event ->
+        TrafficEventDialog(
+            event = event,
+            onDismiss = { editing = null },
+            onSave = { updated ->
+                store.update { s ->
+                    val cc = s.classes.find { it.id == classroom.id } ?: return@update
+                    val index = cc.traffic.indexOfFirst { it.id == updated.id }
+                    if (index >= 0) cc.traffic[index] = updated
+                }
+                editing = null
+            }
+        )
+    }
+
+    deleting?.let { event ->
+        ConfirmDialog(
+            title = "حذف تردد",
+            message = "این رویداد تردد حذف شود؟",
+            onConfirm = {
+                store.update { s ->
+                    s.classes.find { it.id == classroom.id }?.traffic?.removeAll { it.id == event.id }
+                }
+                deleting = null
+            },
+            onDismiss = { deleting = null }
+        )
+    }
+
+    if (clearingDay) {
+        ConfirmDialog(
+            title = "پاک کردن روز",
+            message = "همه رویدادهای تردد تاریخ ${Jalali.faJalali(date)} پاک شوند؟",
+            onConfirm = {
+                store.update { s ->
+                    s.classes.find { it.id == classroom.id }?.traffic?.removeAll { it.date == date }
+                }
+                clearingDay = false
+            },
+            onDismiss = { clearingDay = false }
+        )
+    }
+}
+
+@Composable
+private fun TrafficEventDialog(
+    event: TrafficEvent,
+    onDismiss: () -> Unit,
+    onSave: (TrafficEvent) -> Unit
+) {
+    var date by remember(event.id) { mutableStateOf(event.date) }
+    var outTime by remember(event.id) { mutableStateOf(event.outTime) }
+    var inTime by remember(event.id) { mutableStateOf(event.inTime) }
+    var note by remember(event.id) { mutableStateOf(event.note) }
+    val duration = trafficDurationMinutes(outTime, inTime)
+
+    FormDialog(
+        title = "ویرایش تردد",
+        onDismiss = onDismiss,
+        onConfirm = {
+            onSave(
+                event.copy(
+                    date = date,
+                    outTime = outTime,
+                    inTime = inTime,
+                    note = note.trim()
+                )
+            )
+        }
+    ) {
+        JalaliDateField("تاریخ", date, { date = it })
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TimeField("خروج", outTime, { outTime = it }, Modifier.weight(1f))
+            TimeField("برگشت", inTime, { inTime = it }, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "مدت: ${toFa(duration)} دقیقه • جریمه: ${toFa(formatNumber(trafficPenalty(duration)))}",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f)
+            )
+            if (inTime.isNotBlank()) {
+                TextButton(onClick = { inTime = "" }) { Text("بدون برگشت") }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        AppTextField(note, { note = it }, "یادداشت", singleLine = false)
+    }
+}
+
+private fun currentClock(): String {
+    val now = Calendar.getInstance()
+    return String.format("%02d:%02d", now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE))
 }
 
 @Composable

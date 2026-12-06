@@ -668,7 +668,7 @@ private fun CertificateViewer(path: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun CropPhotoDialog(
+fun CropPhotoDialog(
     bitmap: Bitmap,
     onDismiss: () -> Unit,
     onCropped: (Bitmap) -> Unit

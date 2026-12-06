@@ -1,0 +1,44 @@
+package com.amozeshyar.app.data
+
+import android.content.Context
+import com.amozeshyar.app.BuildConfig
+import com.amozeshyar.app.util.toFa
+
+object AppInfo {
+    val versionName: String get() = BuildConfig.VERSION_NAME
+    val versionCode: Int get() = BuildConfig.VERSION_CODE
+    val label: String get() = "آموزشیار • نسخه ${toFa(versionName)} Native"
+}
+
+object AppUpdates {
+    fun shouldShow(context: Context): Boolean {
+        return preferences(context).getString("lastSeenVersion", "") != BuildConfig.VERSION_NAME
+    }
+
+    fun markSeen(context: Context) {
+        preferences(context).edit().putString("lastSeenVersion", BuildConfig.VERSION_NAME).apply()
+    }
+
+    val changelog: List<String>
+        get() = when (BuildConfig.VERSION_NAME) {
+            "5.2.0" -> listOf(
+                "عکس پروفایل استاد با دوربین، گالری، برش و حذف",
+                "فرمول دقیق تردد با رویداد خروج و برگشت، یادداشت و تاریخچه قابل ویرایش",
+                "برنامه هفتگی ماهانه و تعداد واحد جدا از زنگ اول",
+                "انتخاب آیکون آموزشگاه و کلاس از گالری گوشی",
+                "هایلایت کلاس در حال برگزاری در خانه و لیست کلاس‌ها",
+                "راهنمای پویا و پنجره «چه چیزی جدید است» برای هر نسخه",
+                "پشتیبان کامل عکس استاد، تردد، آیکون‌ها و الگوی ماهانه",
+                "هم‌سطح‌سازی بیشتر با نسخه وب و بهبود پرونده فراگیر"
+            )
+            else -> listOf(
+                "بهبود پایداری و رفع خطاهای جزئی",
+                "هماهنگی بیشتر با نسخه وب"
+            )
+        }
+
+    private fun preferences(context: Context) = context.getSharedPreferences(
+        "amoozeshyar_updates",
+        Context.MODE_PRIVATE
+    )
+}
