@@ -395,7 +395,7 @@ fun AttendanceTabV2(
             }
         }
         if (students.isEmpty()) {
-            item { EmptyState("🧑‍🎓", "دانش‌آموزی نیست", "ابتدا از تب فراگیران، افراد کلاس را اضافه کنید.") }
+            item { EmptyState("🧑‍🎓", "فراگیری نیست", "ابتدا از تب فراگیران، افراد کلاس را اضافه کنید.") }
         } else {
             items(students, key = { it.id }) { student ->
                 val record = records.find { it.studentId == student.id }

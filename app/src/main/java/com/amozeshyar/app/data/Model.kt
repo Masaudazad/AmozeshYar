@@ -9,7 +9,19 @@ data class Student(
     val code: String = "",
     val phone: String = "",
     val note: String = "",
-    val photoPath: String = ""
+    val photoPath: String = "",
+    val starLevel: Int = 0,
+    val leaves: MutableList<StudentLeave> = mutableListOf()
+)
+
+data class StudentLeave(
+    val id: String = "",
+    val fromDate: String = "",
+    val toDate: String = "",
+    val type: String = "مرخصی استحقاقی",
+    val note: String = "",
+    val certificateImage: String = "",
+    val createdAt: String = ""
 )
 
 data class Exam(

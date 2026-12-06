@@ -359,7 +359,7 @@ fun TardinessTab(store: JsonStore<TeacherState>, classroom: ClassRoom) {
             }
         }
         if (students.isEmpty()) {
-            item { EmptyState("⏱️", "دانش‌آموزی نیست", "ابتدا فراگیران کلاس را اضافه کنید.") }
+            item { EmptyState("⏱️", "فراگیری نیست", "ابتدا فراگیران کلاس را اضافه کنید.") }
         } else {
             items(students, key = { it.id }) { student ->
                 val record = records.find { it.studentId == student.id }

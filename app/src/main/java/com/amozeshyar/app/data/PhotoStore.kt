@@ -48,6 +48,21 @@ object PhotoStore {
         }.getOrNull()
     }
 
+    fun loadBitmap(context: Context, uri: Uri, maxSize: Int = 1800): Bitmap? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSize) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            }
+        }.getOrNull()
+    }
+
     private fun copyFile(source: File, context: Context, namePrefix: String): String? {
         if (!source.exists() || !source.isFile) return null
         return runCatching {

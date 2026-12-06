@@ -88,7 +88,12 @@ object TeacherBackupIO {
     private fun exportedClass(classroom: ClassRoom): ClassRoom {
         return classroom.copy(
             students = classroom.students.map { student ->
-                student.copy(photoPath = embedPhoto(student.photoPath))
+                student.copy(
+                    photoPath = embedPhoto(student.photoPath),
+                    leaves = student.leaves.map { leave ->
+                        leave.copy(certificateImage = embedPhoto(leave.certificateImage))
+                    }.toMutableList()
+                )
             }.toMutableList()
         )
     }
@@ -109,7 +114,17 @@ object TeacherBackupIO {
         state.classes.forEach { classroom ->
             classroom.students.forEachIndexed { index, student ->
                 val path = PhotoStore.import(context, student.photoPath, "student-${student.id.ifBlank { index.toString() }}")
-                if (path.isNotBlank()) classroom.students[index] = student.copy(photoPath = path)
+                val leaves = student.leaves.mapIndexed { leaveIndex, leave ->
+                    val certificate = PhotoStore.import(
+                        context,
+                        leave.certificateImage,
+                        "leave-${leave.id.ifBlank { "$index-$leaveIndex" }}"
+                    )
+                    leave.copy(certificateImage = certificate.ifBlank { leave.certificateImage })
+                }.toMutableList()
+                if (path.isNotBlank() || leaves != student.leaves) {
+                    classroom.students[index] = student.copy(photoPath = path, leaves = leaves)
+                }
             }
         }
     }
@@ -212,6 +227,25 @@ object TeacherBackupIO {
         if (studentRows != null) {
             for (studentElement in studentRows) {
                 val row = studentElement.objectOrNull() ?: continue
+                val leaves = mutableListOf<StudentLeave>()
+                val leaveRows = row.arrayOrNull("leaves")
+                if (leaveRows != null) {
+                    for (leaveElement in leaveRows) {
+                        val leave = leaveElement.objectOrNull() ?: continue
+                        leaves.add(
+                            StudentLeave(
+                                id = leave.string("id").ifBlank { uid() },
+                                fromDate = leave.string("fromDate").ifBlank { leave.string("from") },
+                                toDate = leave.string("toDate").ifBlank { leave.string("to") },
+                                type = leave.string("type").ifBlank { "مرخصی استحقاقی" },
+                                note = leave.string("note").ifBlank { leave.string("description") },
+                                certificateImage = leave.string("certificateImage")
+                                    .ifBlank { leave.string("certificate") },
+                                createdAt = leave.string("createdAt")
+                            )
+                        )
+                    }
+                }
                 students.add(
                     Student(
                         id = row.string("id").ifBlank { uid() },
@@ -221,7 +255,10 @@ object TeacherBackupIO {
                         note = row.string("note"),
                         photoPath = row.string("photoPath")
                             .ifBlank { row.string("photo") }
-                            .ifBlank { row.string("avatar") }
+                            .ifBlank { row.string("avatar") },
+                        starLevel = (row.double("starLevel") ?: row.double("stars") ?: 0.0)
+                            .toInt().coerceIn(0, 3),
+                        leaves = leaves
                     )
                 )
             }

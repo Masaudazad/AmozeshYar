@@ -771,7 +771,7 @@ private fun TeacherHome(
                     )
                     StatCard(
                         toFa(studentsCount),
-                        "دانش‌آموز",
+                        "فراگیر",
                         Icons.Filled.Person,
                         Color(0xFF0891B2),
                         Modifier.weight(1f)
@@ -936,7 +936,7 @@ private fun TeacherClasses(
                 Column(Modifier.weight(1f)) {
                     Text("آموزشگاه‌های من", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "${toFa(schools.size)} آموزشگاه • ${toFa(state.classes.size)} کلاس • ${toFa(state.classes.sumOf { it.students.size })} دانش‌آموز",
+                        "${toFa(schools.size)} آموزشگاه • ${toFa(state.classes.size)} کلاس • ${toFa(state.classes.sumOf { it.students.size })} فراگیر",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1075,7 +1075,7 @@ fun TeacherClassCard(
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Pill("${toFa(classroom.students.size)} دانش‌آموز", Color(0xFF4F46E5))
+                    Pill("${toFa(classroom.students.size)} فراگیر", Color(0xFF4F46E5))
                     Pill("${toFa(classroom.exams.size)} آزمون", Color(0xFF0891B2))
                 }
             }
@@ -1289,6 +1289,18 @@ private fun ClassDetailScreen(
     var showBehaviorDialog by remember { mutableStateOf(false) }
     var attendanceSessionId by remember { mutableStateOf<String?>(null) }
     var gradesExamId by remember { mutableStateOf<String?>(null) }
+    var profileStudentId by remember { mutableStateOf<String?>(null) }
+
+    val openProfileId = profileStudentId
+    if (openProfileId != null) {
+        StudentProfileScreen(
+            store = store,
+            classroom = classroom,
+            studentId = openProfileId,
+            onBack = { profileStudentId = null }
+        )
+        return
+    }
 
     BackHandler { onBack() }
 
@@ -1353,6 +1365,7 @@ private fun ClassDetailScreen(
             when (tab) {
                 0 -> StudentsTab(
                     classroom = classroom,
+                    onOpen = { profileStudentId = it.id },
                     onAdd = {
                         editingStudent = null
                         showStudentDialog = true
@@ -1451,7 +1464,7 @@ private fun ClassDetailScreen(
     val deleteStudent = deletingStudent
     if (deleteStudent != null) {
         ConfirmDialog(
-            title = "حذف دانش‌آموز",
+            title = "حذف فراگیر",
             message = "«${deleteStudent.name}» از این کلاس حذف شود؟",
             onConfirm = {
                 store.update { s ->
@@ -1497,6 +1510,7 @@ private fun ClassDetailScreen(
 @Composable
 private fun StudentsTab(
     classroom: ClassRoom,
+    onOpen: (Student) -> Unit,
     onAdd: () -> Unit,
     onEdit: (Student) -> Unit,
     onDelete: (Student) -> Unit,
@@ -1511,7 +1525,7 @@ private fun StudentsTab(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${toFa(students.size)} دانش‌آموز",
+                    "${toFa(students.size)} فراگیر",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
@@ -1524,10 +1538,13 @@ private fun StudentsTab(
             }
         }
         if (students.isEmpty()) {
-            item { EmptyState("🧑‍🎓", "دانش‌آموزی ثبت نشده", "با دکمه افزودن، لیست کلاس را کامل کنید.") }
+            item { EmptyState("🧑‍🎓", "فراگیر ثبت نشده", "با دکمه افزودن، لیست کلاس را کامل کنید.") }
         } else {
             items(students, key = { it.id }) { student ->
                 Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(student) },
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -1536,7 +1553,19 @@ private fun StudentsTab(
                         Avatar(student.name, 42.dp, student.photoPath)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(student.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    student.name,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (student.starLevel > 0) {
+                                    Spacer(Modifier.width(6.dp))
+                                    StudentStars(student.starLevel, size = 13)
+                                }
+                            }
                             Text(
                                 listOf(
                                     if (student.code.isNotBlank()) "کد: ${toFa(student.code)}" else "بدون کد",
@@ -1582,7 +1611,7 @@ private fun StudentFormDialog(
     var note by remember { mutableStateOf(existing?.note ?: "") }
 
     FormDialog(
-        title = if (existing == null) "دانش‌آموز جدید" else "ویرایش دانش‌آموز",
+        title = if (existing == null) "فراگیر جدید" else "ویرایش فراگیر",
         confirmEnabled = name.trim().isNotEmpty(),
         onDismiss = onDismiss,
         onConfirm = {
@@ -1592,7 +1621,7 @@ private fun StudentFormDialog(
     ) {
         AppTextField(name, { name = it }, "نام و نام خانوادگی")
         Spacer(Modifier.height(10.dp))
-        AppTextField(code, { code = it }, "کد دانش‌آموزی")
+        AppTextField(code, { code = it }, "کد فراگیر")
         Spacer(Modifier.height(10.dp))
         AppTextField(phone, { phone = it }, "شماره تماس", keyboardType = KeyboardType.Phone)
         Spacer(Modifier.height(10.dp))
@@ -1655,7 +1684,7 @@ private fun AttendanceTab(store: JsonStore<TeacherState>, classroom: ClassRoom) 
             }
         }
         if (students.isEmpty()) {
-            item { EmptyState("🧑‍🎓", "دانش‌آموزی نیست", "ابتدا از تب دانش‌آموزان، افراد کلاس را اضافه کنید.") }
+            item { EmptyState("🧑‍🎓", "فراگیر نیست", "ابتدا از تب فراگیران، افراد کلاس را اضافه کنید.") }
         } else {
             items(students, key = { it.id }) { student ->
                 val status = records.find { it.studentId == student.id }?.status ?: "present"
@@ -1767,7 +1796,7 @@ private fun GradesTab(
             }
         }
         if (students.isEmpty()) {
-            item { EmptyState("🧑‍🎓", "دانش‌آموزی نیست", "ابتدا دانش‌آموزان کلاس را اضافه کنید.") }
+            item { EmptyState("🧑‍🎓", "فراگیر نیست", "ابتدا فراگیران کلاس را اضافه کنید.") }
         } else {
             items(students, key = { it.id }) { student ->
                 val value = scores[student.id]
@@ -1869,7 +1898,7 @@ private fun BehaviorsTab(classroom: ClassRoom, onAdd: () -> Unit) {
             item { EmptyState("🌟", "رفتاری ثبت نشده", "تشویق یا تذکرهای کلاس را اینجا ثبت کنید.") }
         } else {
             items(behaviors, key = { it.id }) { behavior ->
-                val studentName = classroom.students.find { it.id == behavior.studentId }?.name ?: "دانش‌آموز"
+                val studentName = classroom.students.find { it.id == behavior.studentId }?.name ?: "فراگیر"
                 val positive = behavior.kind == "positive"
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -1947,10 +1976,10 @@ private fun BehaviorFormDialog(
         }
     ) {
         if (students.isEmpty()) {
-            Text("ابتدا دانش‌آموز اضافه کنید.", color = MaterialTheme.colorScheme.error)
+            Text("ابتدا فراگیر اضافه کنید.", color = MaterialTheme.colorScheme.error)
         } else {
             DropdownSelector(
-                label = "دانش‌آموز",
+                label = "فراگیر",
                 options = students.map { it.id },
                 selected = studentId,
                 display = { id -> students.find { it.id == id }?.name ?: "" },

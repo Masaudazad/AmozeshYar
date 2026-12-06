@@ -26,7 +26,23 @@ class BackupImportTest {
                         "code": "R-101",
                         "subject": "ریاضی",
                         "students": [
-                          {"id": "student-1", "name": "علی رضایی", "photo": "data:image/png;base64,AA=="}
+                          {
+                            "id": "student-1",
+                            "name": "علی رضایی",
+                            "photo": "data:image/png;base64,AA==",
+                            "starLevel": 3,
+                            "leaves": [
+                              {
+                                "id": "leave-1",
+                                "fromDate": "2026-12-01",
+                                "toDate": "2026-12-02",
+                                "type": "مرخصی استعلاجی",
+                                "note": "استراحت پزشکی",
+                                "certificateImage": "data:image/jpeg;base64,BB==",
+                                "createdAt": "1764600000000"
+                              }
+                            ]
+                          }
                         ],
                         "sessions": [
                           {"id": "session-1", "title": "جلسه اول", "date": "2026-12-05", "time": "08:00"}
@@ -65,6 +81,12 @@ class BackupImportTest {
         assertEquals("R-101", classroom.classCode)
         assertEquals(1, classroom.students.size)
         assertEquals("data:image/png;base64,AA==", classroom.students.first().photoPath)
+        assertEquals(3, classroom.students.first().starLevel)
+        assertEquals(1, classroom.students.first().leaves.size)
+        assertEquals("leave-1", classroom.students.first().leaves.first().id)
+        assertEquals("2026-12-01", classroom.students.first().leaves.first().fromDate)
+        assertEquals("مرخصی استعلاجی", classroom.students.first().leaves.first().type)
+        assertEquals("data:image/jpeg;base64,BB==", classroom.students.first().leaves.first().certificateImage)
         assertEquals(1, classroom.sessions.size)
         assertEquals("session-1", classroom.attendance.first().sessionId)
         assertEquals("absent", classroom.attendance.first().status)
@@ -121,6 +143,48 @@ class BackupImportTest {
         assertEquals(1, state.classes.size)
         assertEquals(state.schools.first().id, state.classes.first().schoolId)
         assertTrue(state.classes.first().students.first().name == "سارا")
+    }
+
+    @Test
+    fun roundTripKeepsStarsLeavesAndCertificatePaths() {
+        val school = School(id = "school-rt", name = "آموزشگاه بازگشتی")
+        val classroom = ClassRoom(
+            id = "class-rt",
+            name = "کلاس بازگشتی",
+            schoolId = school.id,
+            students = mutableListOf(
+                Student(
+                    id = "student-rt",
+                    name = "فراگیر بازگشتی",
+                    starLevel = 2,
+                    leaves = mutableListOf(
+                        StudentLeave(
+                            id = "leave-rt",
+                            fromDate = "2026-12-03",
+                            type = "مرخصی استحقاقی",
+                            note = "سفر",
+                            certificateImage = "data:image/png;base64,CC==",
+                            createdAt = "1764600000001"
+                        )
+                    )
+                )
+            )
+        )
+        val state = TeacherState(
+            teacherName = "استاد بازگشتی",
+            schools = mutableListOf(school),
+            classes = mutableListOf(classroom)
+        )
+
+        val restored = TeacherBackupIO.decode(TeacherBackupIO.encode(state))
+        assertNotNull(restored)
+        restored!!
+        val student = restored.classes.first().students.first()
+        assertEquals(2, student.starLevel)
+        assertEquals(1, student.leaves.size)
+        assertEquals("leave-rt", student.leaves.first().id)
+        assertEquals("سفر", student.leaves.first().note)
+        assertEquals("data:image/png;base64,CC==", student.leaves.first().certificateImage)
     }
 
     @Test

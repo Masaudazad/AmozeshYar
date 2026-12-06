@@ -67,7 +67,7 @@ fun RolePicker(
 
         RoleCard(
             title = "پنل معلم",
-            subtitle = "کلاس‌ها، دانش‌آموزان، حضور و غیاب، نمرات، رفتار و قرارها",
+            subtitle = "کلاس‌ها، فراگیران، حضور و غیاب، نمرات، رفتار و قرارها",
             icon = Icons.Filled.School,
             colors = listOf(Color(0xFF4F46E5), Color(0xFF7C3AED)),
             onClick = onSelectTeacher
@@ -75,7 +75,7 @@ fun RolePicker(
 
         RoleCard(
             title = "پنل مدیر",
-            subtitle = "ایمپورت پشتیبان معلمان، گزارش جامع و کارنامه دانش‌آموزان",
+            subtitle = "ایمپورت پشتیبان معلمان، گزارش جامع و کارنامه فراگیران",
             icon = Icons.Filled.AdminPanelSettings,
             colors = listOf(Color(0xFF0E7490), Color(0xFF0891B2)),
             onClick = onSelectManager

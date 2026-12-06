@@ -115,7 +115,7 @@ object ReportEngine {
                 val average = if (acc.allScores.isEmpty()) null else round1(acc.allScores.average())
                 StudentReport(
                     key = acc.key,
-                    name = acc.name.ifBlank { "دانش‌آموز" },
+                    name = acc.name.ifBlank { "فراگیر" },
                     code = acc.code,
                     courses = acc.courses.sortedBy { it.subject },
                     average = average,
