@@ -319,6 +319,8 @@ object TeacherBackupIO {
         addTermScores(classroom, classId, "term1", "نوبت اول", exams, grades)
         addTermScores(classroom, classId, "term2", "نوبت دوم", exams, grades)
         val positives = parsePositives(classroom)
+        val continuousModes = parseTermStringMap(classroom, "continuousModes", "continuousMode")
+        val continuousManuals = parseTermDoubleMap(classroom, "continuousManuals", "continuousManualScore", "continuousManual")
         val term1FinalScores = parseFinalScores(classroom, "term1")
         val term2FinalScores = parseFinalScores(classroom, "term2")
         val term1Object = classroom.objectOrNull("term1")
@@ -329,6 +331,7 @@ object TeacherBackupIO {
         val term2Locked = classroom.bool("term2Locked")
             ?: term2Object?.bool("locked")
             ?: false
+        val baseDate = classroom.string("baseDate").ifBlank { classroom.string("startDate") }
 
         val sessions = mutableListOf<ClassSession>()
         val sessionDates = mutableMapOf<String, String>()
@@ -509,6 +512,8 @@ object TeacherBackupIO {
             tardiness = tardiness,
             traffic = traffic,
             positives = positives,
+            continuousModes = continuousModes,
+            continuousManuals = continuousManuals,
             term1FinalScores = term1FinalScores,
             term2FinalScores = term2FinalScores,
             term1Locked = term1Locked,
@@ -518,6 +523,7 @@ object TeacherBackupIO {
                 ?: classroom.double("units")
                 ?: classroom.double("weeklySessions")
                 ?: 1.0).toInt().coerceAtLeast(1),
+            baseDate = baseDate,
             activeTerm = classroom.string("activeTerm").ifBlank { "term1" },
             createdAt = classroom.long("createdAt")
         )
@@ -659,7 +665,7 @@ object TeacherBackupIO {
         val result = mutableMapOf<String, MutableMap<String, Int>>()
         fun add(studentId: String, term: String, raw: Double?) {
             val value = raw?.toInt() ?: return
-            if (value <= 0) return
+            if (value == 0) return
             result.getOrPut(studentId) { mutableMapOf() }[normalizeTerm(term)] = value
         }
         fun parseStudentMap(rows: JsonObject, fixedTerm: String? = null) {
@@ -680,6 +686,46 @@ object TeacherBackupIO {
             val term = classroom.objectOrNull(termKey) ?: continue
             term.objectOrNull("positives")?.let { parseStudentMap(it, termKey) }
             term.objectOrNull("continuousBonus")?.let { parseStudentMap(it, termKey) }
+        }
+        return result
+    }
+
+    private fun parseTermStringMap(classroom: JsonObject, vararg names: String): MutableMap<String, MutableMap<String, String>> {
+        val result = mutableMapOf<String, MutableMap<String, String>>()
+        for (name in names) {
+            val rows = classroom.objectOrNull(name) ?: continue
+            for ((studentId, value) in rows.entrySet()) {
+                val byTerm = value.objectOrNull()
+                if (byTerm != null) {
+                    for ((term, v) in byTerm.entrySet()) {
+                        val text = v.stringValue()
+                        if (text.isNotBlank()) result.getOrPut(studentId) { mutableMapOf() }[normalizeTerm(term)] = text
+                    }
+                } else {
+                    val text = value.stringValue()
+                    if (text.isNotBlank()) result.getOrPut(studentId) { mutableMapOf() }["term1"] = text
+                }
+            }
+        }
+        return result
+    }
+
+    private fun parseTermDoubleMap(classroom: JsonObject, vararg names: String): MutableMap<String, MutableMap<String, Double>> {
+        val result = mutableMapOf<String, MutableMap<String, Double>>()
+        for (name in names) {
+            val rows = classroom.objectOrNull(name) ?: continue
+            for ((studentId, value) in rows.entrySet()) {
+                val byTerm = value.objectOrNull()
+                if (byTerm != null) {
+                    for ((term, v) in byTerm.entrySet()) {
+                        val n = v.doubleOrNull() ?: continue
+                        result.getOrPut(studentId) { mutableMapOf() }[normalizeTerm(term)] = n.coerceIn(0.0, 20.0)
+                    }
+                } else {
+                    val n = value.doubleOrNull() ?: continue
+                    result.getOrPut(studentId) { mutableMapOf() }["term1"] = n.coerceIn(0.0, 20.0)
+                }
+            }
         }
         return result
     }

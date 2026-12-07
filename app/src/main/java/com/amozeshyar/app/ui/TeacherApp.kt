@@ -122,6 +122,7 @@ import com.amozeshyar.app.data.currentClassIds
 import com.amozeshyar.app.data.ensureSchools
 import com.amozeshyar.app.data.isTermLocked
 import com.amozeshyar.app.data.schedulePatternMatches
+import com.amozeshyar.app.data.upcomingClassIds
 import com.amozeshyar.app.data.statusLabel
 import com.amozeshyar.app.data.uid
 import com.amozeshyar.app.sync.CloudSync
@@ -337,6 +338,7 @@ fun TeacherApp(
                     onSelect = { selected ->
                         when (selected) {
                             0 -> tab = 0
+                            1 -> tab = 1
                             2 -> tab = 2
                             4 -> tab = 4
                             5 -> pickerMode = "behaviors"
@@ -644,7 +646,7 @@ private fun OldTeacherBottomBar(selected: Int, onSelect: (Int) -> Unit) {
             }
         }
         FloatingActionButton(
-            onClick = { onSelect(4) },
+            onClick = { onSelect(1) },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset(y = (-2).dp)
@@ -654,7 +656,7 @@ private fun OldTeacherBottomBar(selected: Int, onSelect: (Int) -> Unit) {
             contentColor = MaterialTheme.colorScheme.onPrimary,
             elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp)
         ) {
-            Icon(Icons.Filled.Person, contentDescription = "پروفایل")
+            Icon(Icons.Filled.School, contentDescription = "آموزشگاه‌ها")
         }
     }
 }
@@ -730,11 +732,13 @@ private fun ClassPickerScreen(
                 }
             } else {
                 val currentIds = state.currentClassIds(Jalali.todayIso(), currentClockText())
+                val upcomingIds = state.upcomingClassIds(Jalali.todayIso(), currentClockText())
                 items(state.classes, key = { it.id }) { classroom ->
                     TeacherClassCard(
                         classroom = classroom,
                         onClick = { onSelect(classroom.id) },
-                        highlight = classroom.id in currentIds
+                        highlight = classroom.id in currentIds,
+                        upcoming = classroom.id in upcomingIds
                     )
                 }
             }
@@ -756,6 +760,7 @@ private fun TeacherHome(
     val pending = state.appointments.count { it.status == "pending" }
     val today = Jalali.todayIso()
     val currentIds = state.currentClassIds(today, currentClockText())
+    val upcomingIds = state.upcomingClassIds(today, currentClockText())
     val todayAppointments = state.appointments.filter { it.date == today }
     val upcoming = state.appointments
         .filter { it.date >= today }
@@ -911,7 +916,8 @@ private fun TeacherHome(
                     classroom = classroom,
                     modifier = Modifier.padding(horizontal = 16.dp),
                     onClick = { onOpenClass(classroom.id) },
-                    highlight = classroom.id in currentIds
+                    highlight = classroom.id in currentIds,
+                    upcoming = classroom.id in upcomingIds
                 )
             }
         }
@@ -950,6 +956,7 @@ private fun TeacherClasses(
 ) {
     val schools = state.schools.toList()
     val currentIds = state.currentClassIds(Jalali.todayIso(), currentClockText())
+    val upcomingIds = state.upcomingClassIds(Jalali.todayIso(), currentClockText())
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
@@ -1050,7 +1057,8 @@ private fun TeacherClasses(
                             onDelete = { onDeleteClass(classroom) },
                             onMoveUp = if (classIndex > 0) ({ onMoveClass(classroom, -1) }) else null,
                             onMoveDown = if (classIndex < classes.lastIndex) ({ onMoveClass(classroom, 1) }) else null,
-                            highlight = classroom.id in currentIds
+                            highlight = classroom.id in currentIds,
+                            upcoming = classroom.id in upcomingIds
                         )
                     }
                 }
@@ -1068,7 +1076,8 @@ fun TeacherClassCard(
     onDelete: (() -> Unit)? = null,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
-    highlight: Boolean = false
+    highlight: Boolean = false,
+    upcoming: Boolean = false
 ) {
     Card(
         modifier
@@ -1076,10 +1085,10 @@ fun TeacherClassCard(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (highlight) Color(0xFFDCFCE7) else MaterialTheme.colorScheme.surface
+            containerColor = if (highlight) Color(0xFFDCFCE7) else if (upcoming) Color(0xFFFFF7ED) else MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = if (highlight) 4.dp else 1.dp),
-        border = if (highlight) BorderStroke(2.dp, Color(0xFF39FF14)) else null
+        border = if (highlight) BorderStroke(2.dp, Color(0xFF39FF14)) else if (upcoming) BorderStroke(1.dp, Color(0xFFF59E0B)) else null
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -1111,6 +1120,7 @@ fun TeacherClassCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Pill("${toFa(classroom.students.size)} فراگیر", Color(0xFF4F46E5))
                     Pill("${toFa(classroom.exams.size)} آزمون", Color(0xFF0891B2))
+                    if (upcoming) Pill("به‌زودی", Color(0xFFF59E0B))
                 }
             }
             if (onMoveUp != null || onMoveDown != null) {
@@ -1199,6 +1209,7 @@ private fun ClassFormDialog(
     var grade by remember { mutableStateOf(existing?.grade ?: "") }
     var icon by remember { mutableStateOf(existing?.icon ?: "📚") }
     var units by remember { mutableStateOf((existing?.weeklyUnits ?: 1).toString()) }
+    var baseDate by remember { mutableStateOf(existing?.baseDate?.ifBlank { null } ?: com.amozeshyar.app.data.defaultAcademicBaseDate()) }
     var weeklySchedule by remember { mutableStateOf(existing?.weeklySchedule ?: WeeklySchedule()) }
     val icons = listOf("📚", "🧮", "🧪", "🌍", "🎨", "💻", "📖", "🎵", "⚽", "🧠")
     val context = LocalContext.current
@@ -1228,7 +1239,8 @@ private fun ClassFormDialog(
                     icon = icon,
                     schoolId = base.schoolId.ifBlank { schoolId },
                     weeklySchedule = weeklySchedule,
-                    weeklyUnits = targetUnits
+                    weeklyUnits = targetUnits,
+                    baseDate = baseDate
                 )
             )
         }
@@ -1240,6 +1252,8 @@ private fun ClassFormDialog(
         AppTextField(subject, { subject = it }, "درس")
         Spacer(Modifier.height(10.dp))
         AppTextField(grade, { grade = it }, "پایه / گروه")
+        Spacer(Modifier.height(10.dp))
+        JalaliDateField("تاریخ شروع سال / اولین جلسه", baseDate, { baseDate = it })
         Spacer(Modifier.height(10.dp))
         AppTextField(
             units,

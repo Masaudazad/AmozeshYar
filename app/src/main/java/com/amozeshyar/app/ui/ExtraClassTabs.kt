@@ -61,10 +61,13 @@ import com.amozeshyar.app.data.TeacherState
 import com.amozeshyar.app.data.TrafficEvent
 import com.amozeshyar.app.data.changePositives
 import com.amozeshyar.app.data.continuousFor
+import com.amozeshyar.app.data.continuousManualScore
 import com.amozeshyar.app.data.examsForTerm
 import com.amozeshyar.app.data.finalScoresForTerm
 import com.amozeshyar.app.data.isTermLocked
 import com.amozeshyar.app.data.normalizeTerm
+import com.amozeshyar.app.data.setContinuousManualScore
+import com.amozeshyar.app.data.setContinuousMode
 import com.amozeshyar.app.data.trafficDurationMinutes
 import com.amozeshyar.app.data.trafficPenalty
 import com.amozeshyar.app.data.uid
@@ -632,6 +635,7 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
     val termLabel = if (active == "term2") "نوبت دوم" else "نوبت اول"
     var confirmingLock by remember { mutableStateOf(false) }
     var unlockingTerm by remember { mutableStateOf<String?>(null) }
+    var autoConfirmId by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -745,7 +749,7 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 Text(
-                    "میانگین معادل ۲۰ آزمون‌های این نوبت + ۰٫۲۵ برای هر مثبت (سقف ۲۰)",
+                    "خودکار: میانگین معادل ۲۰ + مثبت/منفی + اثر رفتار منفی و غیبت غیرموجه (۰٫۲۵). می‌توانید دستی هم وارد کنید.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -755,6 +759,9 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
             } else {
                 items(students, key = { "continuous-${it.id}" }) { student ->
                     val continuous = classroom.continuousFor(student.id, active)
+                    var manualText by remember(student.id, active, continuous.manualScore, continuous.mode) {
+                        mutableStateOf(continuous.manualScore?.let { formatNumber(it) } ?: "")
+                    }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -766,19 +773,57 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
                                 Text(student.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                 Pill(
                                     "مستمر ${continuous.score?.let { toFa(formatNumber(it)) } ?: "—"}",
-                                    Color(0xFF4F46E5)
+                                    if (continuous.mode == "manual") Color(0xFFB45309) else Color(0xFF4F46E5)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                FilterChip(
+                                    selected = continuous.mode == "auto",
+                                    onClick = {
+                                        val manual = continuous.manualScore
+                                        val auto = continuous.autoScore
+                                        if (continuous.mode == "manual" && manual != null && auto != null && kotlin.math.abs(manual - auto) > 0.001) {
+                                            autoConfirmId = student.id
+                                        } else {
+                                            store.update { s ->
+                                                val cc = s.classes.find { it.id == classroom.id } ?: return@update
+                                                cc.setContinuousMode(student.id, active, "auto")
+                                            }
+                                        }
+                                    },
+                                    enabled = !locked,
+                                    label = { Text("خودکار") }
+                                )
+                                FilterChip(
+                                    selected = continuous.mode == "manual",
+                                    onClick = {
+                                        store.update { s ->
+                                            val cc = s.classes.find { it.id == classroom.id } ?: return@update
+                                            cc.setContinuousMode(student.id, active, "manual")
+                                            if (cc.continuousManualScore(student.id, active) == null) {
+                                                cc.setContinuousManualScore(student.id, active, continuous.autoScore ?: 0.0)
+                                            }
+                                        }
+                                    },
+                                    enabled = !locked,
+                                    label = { Text("دستی") }
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "میانگین معادل ۲۰: ${continuous.average20?.let { toFa(formatNumber(it)) } ?: "—"} • " +
-                                    "${toFa(continuous.examCount)} آزمون",
+                                "میانگین: ${continuous.average20?.let { toFa(formatNumber(it)) } ?: "—"} • آزمون: ${toFa(continuous.examCount)} • مثبت/منفی: ${toFa(continuous.positives)} • رفتار منفی: -${toFa(formatNumber(continuous.behaviorDeduction))} • غیبت غیرموجه: -${toFa(formatNumber(continuous.absenceDeduction))}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                "خودکار: ${continuous.autoScore?.let { toFa(formatNumber(it)) } ?: "—"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF047857)
+                            )
                             Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("مثبت‌ها:", style = MaterialTheme.typography.bodyMedium)
+                                Text("مثبت/منفی:", style = MaterialTheme.typography.bodyMedium)
                                 Spacer(Modifier.weight(1f))
                                 OutlinedButton(
                                     onClick = {
@@ -787,12 +832,14 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
                                                 ?.changePositives(student.id, active, -1)
                                         }
                                     },
-                                    enabled = !locked && continuous.positives > 0,
-                                    shape = RoundedCornerShape(10.dp)
-                                ) { Text("−") }
+                                    enabled = !locked,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDC2626))
+                                ) { Text("−", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }
                                 Text(
                                     toFa(continuous.positives),
                                     fontWeight = FontWeight.Bold,
+                                    color = if (continuous.positives < 0) Color(0xFFDC2626) else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(horizontal = 14.dp)
                                 )
                                 Button(
@@ -806,11 +853,28 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
                                     shape = RoundedCornerShape(10.dp)
                                 ) { Text("+") }
                             }
-                            Text(
-                                "اثر مثبت‌ها: +${toFa(formatNumber(continuous.positives * 0.25))}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF15803D)
-                            )
+                            if (continuous.mode == "manual") {
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = manualText,
+                                    onValueChange = { raw ->
+                                        manualText = raw
+                                        if (!locked) {
+                                            store.update { s ->
+                                                val cc = s.classes.find { it.id == classroom.id } ?: return@update
+                                                val number = raw.replace("٫", ".").toDoubleOrNull()
+                                                cc.setContinuousManualScore(student.id, active, if (raw.isBlank() || number == null) null else number)
+                                            }
+                                        }
+                                    },
+                                    enabled = !locked,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    label = { Text("نمره مستمر دستی (۰ تا ۲۰)") }
+                                )
+                            }
                         }
                     }
                 }
@@ -896,6 +960,22 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
                 confirmingLock = false
             },
             onDismiss = { confirmingLock = false }
+        )
+    }
+
+    autoConfirmId?.let { targetStudent ->
+        ConfirmDialog(
+            title = "بازگشت به محاسبه خودکار",
+            message = "نمره دستی این فراگیر با مقدار محاسبه‌شده خودکار جایگزین شود؟",
+            confirmText = "جایگزین کن",
+            onConfirm = {
+                store.update { s ->
+                    s.classes.find { it.id == classroom.id }
+                        ?.setContinuousMode(targetStudent, active, "auto")
+                }
+                autoConfirmId = null
+            },
+            onDismiss = { autoConfirmId = null }
         )
     }
 

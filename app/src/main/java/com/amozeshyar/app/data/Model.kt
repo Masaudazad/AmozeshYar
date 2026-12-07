@@ -140,12 +140,15 @@ data class ClassRoom(
     val tardiness: MutableList<TardinessRecord> = mutableListOf(),
     val traffic: MutableList<TrafficEvent> = mutableListOf(),
     val positives: MutableMap<String, MutableMap<String, Int>> = mutableMapOf(),
+    val continuousModes: MutableMap<String, MutableMap<String, String>> = mutableMapOf(),
+    val continuousManuals: MutableMap<String, MutableMap<String, Double>> = mutableMapOf(),
     val term1FinalScores: MutableMap<String, Double> = mutableMapOf(),
     val term2FinalScores: MutableMap<String, Double> = mutableMapOf(),
     val term1Locked: Boolean = false,
     val term2Locked: Boolean = false,
     val weeklySchedule: WeeklySchedule = WeeklySchedule(),
     val weeklyUnits: Int = 1,
+    val baseDate: String = "",
     var activeTerm: String = "term1",
     val createdAt: Long = 0L
 )
@@ -303,6 +306,19 @@ fun TeacherState.currentClassIds(dateIso: String, nowTime: String): Set<String> 
     }.map { it.id }.toSet()
 }
 
+fun TeacherState.upcomingClassIds(dateIso: String, nowTime: String, withinMinutes: Int = 10): Set<String> {
+    val day = Jalali.weekdayIndex(dateIso) ?: return emptySet()
+    val now = minutesOfDay(nowTime) ?: return emptySet()
+    val current = currentClassIds(dateIso, nowTime)
+    return classes.filter { classroom ->
+        classroom.id !in current &&
+        classroom.weeklySchedule.rows.any { row ->
+            val start = minutesOfDay(row.start) ?: return@any false
+            row.day == day && schedulePatternMatches(row, dateIso) && start > now && (start - now) <= withinMinutes
+        }
+    }.map { it.id }.toSet()
+}
+
 
 fun normalizeTerm(term: String): String = if (term == "term2") "term2" else "term1"
 
@@ -326,9 +342,31 @@ fun ClassRoom.positivesFor(studentId: String, term: String): Int {
 fun ClassRoom.changePositives(studentId: String, term: String, delta: Int) {
     val key = normalizeTerm(term)
     val byTerm = positives.getOrPut(studentId) { mutableMapOf() }
-    val next = ((byTerm[key] ?: 0) + delta).coerceAtLeast(0)
+    val next = (byTerm[key] ?: 0) + delta
     if (next == 0) byTerm.remove(key) else byTerm[key] = next
     if (byTerm.isEmpty()) positives.remove(studentId)
+}
+
+fun ClassRoom.continuousMode(studentId: String, term: String): String {
+    return continuousModes[studentId]?.get(normalizeTerm(term)) ?: "auto"
+}
+
+fun ClassRoom.setContinuousMode(studentId: String, term: String, mode: String) {
+    val key = normalizeTerm(term)
+    val byTerm = continuousModes.getOrPut(studentId) { mutableMapOf() }
+    if (mode == "manual") byTerm[key] = "manual" else byTerm.remove(key)
+    if (byTerm.isEmpty()) continuousModes.remove(studentId)
+}
+
+fun ClassRoom.continuousManualScore(studentId: String, term: String): Double? {
+    return continuousManuals[studentId]?.get(normalizeTerm(term))
+}
+
+fun ClassRoom.setContinuousManualScore(studentId: String, term: String, score: Double?) {
+    val key = normalizeTerm(term)
+    val byTerm = continuousManuals.getOrPut(studentId) { mutableMapOf() }
+    if (score == null) byTerm.remove(key) else byTerm[key] = score.coerceIn(0.0, 20.0)
+    if (byTerm.isEmpty()) continuousManuals.remove(studentId)
 }
 
 fun examEquivalent20(raw: Double, max: Double): Double {
@@ -339,8 +377,34 @@ data class ContinuousScore(
     val average20: Double?,
     val positives: Int,
     val score: Double?,
-    val examCount: Int
+    val examCount: Int,
+    val autoScore: Double?,
+    val manualScore: Double?,
+    val mode: String = "auto",
+    val behaviorDeduction: Double = 0.0,
+    val absenceDeduction: Double = 0.0
 )
+
+fun defaultAcademicBaseDate(todayIso: String = Jalali.todayIso()): String {
+    val today = Jalali.isoToJalali(todayIso) ?: return Jalali.jalaliToIso(1403, 7, 1)
+    val jy = today[0]
+    val baseYear = if (today[1] >= 7) jy else jy - 1
+    return Jalali.jalaliToIso(baseYear, 7, 1)
+}
+
+fun ClassRoom.resolvedBaseDate(): String = baseDate.ifBlank { defaultAcademicBaseDate() }
+
+fun ClassRoom.termDateRange(term: String): Pair<String, String> {
+    val key = normalizeTerm(term)
+    val base = resolvedBaseDate()
+    val baseJ = Jalali.isoToJalali(base) ?: return base to base
+    val baseYear = baseJ[0]
+    return if (key == "term1") {
+        base to Jalali.jalaliToIso(baseYear, 10, Jalali.monthDays(baseYear, 10))
+    } else {
+        Jalali.jalaliToIso(baseYear, 11, 1) to Jalali.jalaliToIso(baseYear + 1, 6, 31)
+    }
+}
 
 fun ClassRoom.continuousFor(studentId: String, term: String): ContinuousScore {
     val values = examsForTerm(term).mapNotNull { exam ->
@@ -348,10 +412,16 @@ fun ClassRoom.continuousFor(studentId: String, term: String): ContinuousScore {
     }
     val positiveCount = positivesFor(studentId, term)
     val average = values.takeIf { it.isNotEmpty() }?.average()
-    val score = if (average == null && positiveCount == 0) {
+    val (from, to) = termDateRange(term)
+    val behaviorDeduction = behaviors.count { it.studentId == studentId && it.kind == "negative" && it.date >= from && it.date <= to } * 0.25
+    val absenceDeduction = attendance.count { it.studentId == studentId && it.status == "absent" && it.date >= from && it.date <= to } * 0.25
+    val auto = if (average == null && positiveCount == 0 && behaviorDeduction == 0.0 && absenceDeduction == 0.0) {
         null
     } else {
-        ((average ?: 0.0) + positiveCount * 0.25).coerceIn(0.0, 20.0)
+        ((average ?: 0.0) + positiveCount * 0.25 - behaviorDeduction - absenceDeduction).coerceIn(0.0, 20.0)
     }
-    return ContinuousScore(average, positiveCount, score, values.size)
+    val mode = continuousMode(studentId, term)
+    val manual = continuousManualScore(studentId, term)
+    val score = if (mode == "manual") manual else auto
+    return ContinuousScore(average, positiveCount, score, values.size, auto, manual, mode, behaviorDeduction, absenceDeduction)
 }
