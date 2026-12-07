@@ -28,8 +28,6 @@ object BiometricAuth {
                 "در تنظیمات گوشی هیچ اثر انگشتی ثبت نشده است"
             BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED ->
                 "برای استفاده از اثر انگشت، امنیت گوشی را به‌روزرسانی کنید"
-            BiometricManager.BIOMETRIC_STATUS_UNSUPPORTED ->
-                "دستگاه از ورود بیومتریک پشتیبانی نمی‌کند"
             else -> "ورود با اثر انگشت در دسترس نیست؛ از رمز استفاده کنید"
         }
     }
