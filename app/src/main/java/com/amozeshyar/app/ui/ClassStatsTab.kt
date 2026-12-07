@@ -52,6 +52,7 @@ import com.amozeshyar.app.data.ClassRoom
 import com.amozeshyar.app.data.Exam
 import com.amozeshyar.app.data.Student
 import com.amozeshyar.app.data.TeacherState
+import com.amozeshyar.app.data.examEquivalent20
 import com.amozeshyar.app.data.uid
 import com.amozeshyar.app.util.toFa
 
@@ -76,7 +77,7 @@ fun computeClassStats(classroom: ClassRoom, examId: String?): ClassStats {
     val raw = classroom.students.map { student ->
         val values = exams.mapNotNull { exam ->
             val score = classroom.grades[exam.id]?.get(student.id) ?: return@mapNotNull null
-            (score / exam.max.coerceAtLeast(1.0)) * 20.0
+            examEquivalent20(score, exam.max)
         }
         Triple(student, if (values.isEmpty()) null else values.average(), values.size)
     }
@@ -107,14 +108,14 @@ fun examRowsForStudent(classroom: ClassRoom, studentId: String, examId: String?)
     val exams = if (examId.isNullOrBlank()) classroom.exams else classroom.exams.filter { it.id == examId }
     return exams.map { exam ->
         val score = classroom.grades[exam.id]?.get(studentId)
-        val normalized = score?.let { (it / exam.max.coerceAtLeast(1.0)) * 20.0 }
+        val normalized = score?.let { examEquivalent20(it, exam.max) }
         val classValues = classroom.students.mapNotNull { st ->
-            classroom.grades[exam.id]?.get(st.id)?.let { (it / exam.max.coerceAtLeast(1.0)) * 20.0 }
+            classroom.grades[exam.id]?.get(st.id)?.let { examEquivalent20(it, exam.max) }
         }
         val classAverage = classValues.takeIf { it.isNotEmpty() }?.average()
         val rank = if (normalized == null) 0 else {
             classroom.students.mapNotNull { st ->
-                classroom.grades[exam.id]?.get(st.id)?.let { (it / exam.max.coerceAtLeast(1.0)) * 20.0 }
+                classroom.grades[exam.id]?.get(st.id)?.let { examEquivalent20(it, exam.max) }
             }.sortedDescending().indexOfFirst { it <= normalized + 0.0001 } + 1
         }
         ExamReportRow(
@@ -122,7 +123,9 @@ fun examRowsForStudent(classroom: ClassRoom, studentId: String, examId: String?)
             score = normalized,
             classAverage = classAverage,
             rank = rank,
-            passed = (normalized ?: 0.0) >= 10.0
+            passed = (normalized ?: 0.0) >= 10.0,
+            rawScore = score,
+            max = exam.max
         )
     }
 }
@@ -185,6 +188,16 @@ fun classReportText(classroom: ClassRoom, state: TeacherState, stats: ClassStats
 
 fun formatNumber(value: Double): String {
     return if (value % 1.0 == 0.0) value.toInt().toString() else String.format("%.1f", value)
+}
+
+fun scoreEquivalentText(raw: Double, max: Double): String {
+    val safeMax = max.coerceAtLeast(1.0)
+    val equivalent = examEquivalent20(raw, safeMax)
+    return if (kotlin.math.abs(safeMax - 20.0) < 0.001) {
+        "${toFa(formatNumber(raw))} از ۲۰"
+    } else {
+        "${toFa(formatNumber(raw))} از ${toFa(formatNumber(safeMax))} (معادل ${toFa(formatNumber(equivalent))} از ۲۰)"
+    }
 }
 
 @Composable

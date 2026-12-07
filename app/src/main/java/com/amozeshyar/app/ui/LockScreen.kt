@@ -1,7 +1,5 @@
 package com.amozeshyar.app.ui
 
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,8 +45,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.amozeshyar.app.license.LockManager
 
 @Composable
@@ -60,48 +60,47 @@ fun LockScreen(
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var biometricInFlight by remember { mutableStateOf(false) }
+    var resumed by remember { mutableStateOf(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     val currentOnUnlocked by rememberUpdatedState(onUnlocked)
 
-    val canUseBiometric = biometricEnabled &&
-        BiometricManager.from(context)
-            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
-        BiometricManager.BIOMETRIC_SUCCESS
+    val biometricStatus = BiometricAuth.status(context)
+    val canUseBiometric = biometricEnabled && biometricStatus == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
 
-    fun authenticateBiometric() {
-        if (biometricInFlight) return
-        biometricInFlight = true
-        error = ""
-        val prompt = BiometricPrompt(
-            activity,
-            ContextCompat.getMainExecutor(context),
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    biometricInFlight = false
-                    LockManager.unlock()
-                    currentOnUnlocked()
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    biometricInFlight = false
-                    error = "اثر انگشت تأیید نشد؛ از رمز استفاده کنید"
-                }
-
-                override fun onAuthenticationFailed() {
-                    error = "اثر انگشت شناسایی نشد"
-                }
+    DisposableEffect(activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> resumed = true
+                Lifecycle.Event.ON_STOP -> resumed = false
+                else -> Unit
             }
-        )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("قفل آموزشیار")
-            .setSubtitle("برای ورود هویت خود را تأیید کنید")
-            .setNegativeButtonText("استفاده از رمز")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
-            .build()
-        prompt.authenticate(info)
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(canUseBiometric) {
-        if (canUseBiometric) authenticateBiometric()
+    fun authenticateBiometric() {
+        if (biometricInFlight || !canUseBiometric) return
+        biometricInFlight = true
+        error = ""
+        BiometricAuth.prompt(
+            activity = activity,
+            onSuccess = {
+                biometricInFlight = false
+                LockManager.unlock()
+                currentOnUnlocked()
+            },
+            onError = { _, _ ->
+                biometricInFlight = false
+                error = "اثر انگشت تأیید نشد؛ از رمز استفاده کنید"
+            },
+            onFailed = {
+                error = "اثر انگشت شناسایی نشد؛ دوباره تلاش کنید"
+            }
+        )
+    }
+
+    LaunchedEffect(canUseBiometric, resumed) {
+        if (canUseBiometric && resumed) authenticateBiometric()
     }
 
     Box(
@@ -137,7 +136,8 @@ fun LockScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "برای ادامه، رمز عبور خود را وارد کنید",
+                if (canUseBiometric) "برای ادامه، از اثر انگشت استفاده کنید یا رمز عبور را وارد کنید"
+                else "برای ادامه، رمز عبور خود را وارد کنید",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -193,6 +193,13 @@ fun LockScreen(
                             Spacer(Modifier.width(8.dp))
                             Text("ورود با اثر انگشت")
                         }
+                    } else if (biometricEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            BiometricAuth.statusMessage(biometricStatus),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                     if (error.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))

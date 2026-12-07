@@ -47,8 +47,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import com.amozeshyar.app.data.ClassRoom
 import com.amozeshyar.app.data.Exam
 import com.amozeshyar.app.data.GroupTopic
@@ -56,9 +58,16 @@ import com.amozeshyar.app.data.JsonStore
 import com.amozeshyar.app.data.StudentGroup
 import com.amozeshyar.app.data.TeacherState
 import com.amozeshyar.app.data.TrafficEvent
+import com.amozeshyar.app.data.changePositives
+import com.amozeshyar.app.data.continuousFor
+import com.amozeshyar.app.data.examsForTerm
+import com.amozeshyar.app.data.finalScoresForTerm
+import com.amozeshyar.app.data.isTermLocked
+import com.amozeshyar.app.data.normalizeTerm
 import com.amozeshyar.app.data.trafficDurationMinutes
 import com.amozeshyar.app.data.trafficPenalty
 import com.amozeshyar.app.data.uid
+import com.amozeshyar.app.license.LockManager
 import com.amozeshyar.app.util.Jalali
 import com.amozeshyar.app.util.toFa
 import java.util.Calendar
@@ -615,8 +624,14 @@ private fun currentClock(): String {
 
 @Composable
 fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (Exam) -> Unit) {
-    val active = classroom.activeTerm.ifBlank { "term1" }
-    val exams = classroom.exams.filter { (it.term.ifBlank { "term1" }) == active }.sortedByDescending { it.date }
+    val active = normalizeTerm(classroom.activeTerm)
+    val locked = classroom.isTermLocked(active)
+    val exams = classroom.examsForTerm(active).sortedByDescending { it.date }
+    val students = classroom.students.toList()
+    val termLabel = if (active == "term2") "نوبت دوم" else "نوبت اول"
+    var confirmingLock by remember { mutableStateOf(false) }
+    var unlockingTerm by remember { mutableStateOf<String?>(null) }
+
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
@@ -640,16 +655,67 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (locked) Color(0xFFFFF7ED) else Color(0xFFECFDF5)
+                    )
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (locked) "🔒" else "🔓", fontSize = 22.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "$termLabel ${if (locked) "قفل شده" else "باز است"}",
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (locked) Color(0xFFB45309) else Color(0xFF047857)
+                                )
+                                Text(
+                                    if (locked) {
+                                        "ویرایش نمرات و آزمون‌های این نوبت بسته است."
+                                    } else {
+                                        "پس از پایان ثبت، نوبت را نهایی و قفل کنید."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        if (locked) {
+                            OutlinedButton(
+                                onClick = { unlockingTerm = active },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("باز کردن $termLabel با رمز یا اثر انگشت")
+                            }
+                        } else {
+                            Button(
+                                onClick = { confirmingLock = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("نهایی کردن $termLabel")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
                 Text(
-                    if (active == "term1") "آزمون‌های نوبت اول" else "آزمون‌های نوبت دوم",
+                    "آزمون‌های $termLabel",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
             if (exams.isEmpty()) {
                 item { EmptyState("📅", "آزمونی در این نوبت نیست", "از تب آزمون‌ها یک آزمون با این نوبت بسازید.") }
             } else {
-                items(exams, key = { it.id }) { exam ->
+                items(exams, key = { "exam-${it.id}" }) { exam ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
@@ -669,6 +735,292 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
                     }
                 }
             }
+
+            item {
+                Text(
+                    "نمره مستمر $termLabel",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Text(
+                    "میانگین معادل ۲۰ آزمون‌های این نوبت + ۰٫۲۵ برای هر مثبت (سقف ۲۰)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (students.isEmpty()) {
+                item { EmptyState("🧑‍🎓", "فراگیر نیست", "ابتدا فراگیران کلاس را اضافه کنید.") }
+            } else {
+                items(students, key = { "continuous-${it.id}" }) { student ->
+                    val continuous = classroom.continuousFor(student.id, active)
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Avatar(student.name, 34.dp, student.photoPath)
+                                Spacer(Modifier.width(8.dp))
+                                Text(student.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Pill(
+                                    "مستمر ${continuous.score?.let { toFa(formatNumber(it)) } ?: "—"}",
+                                    Color(0xFF4F46E5)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "میانگین معادل ۲۰: ${continuous.average20?.let { toFa(formatNumber(it)) } ?: "—"} • " +
+                                    "${toFa(continuous.examCount)} آزمون",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("مثبت‌ها:", style = MaterialTheme.typography.bodyMedium)
+                                Spacer(Modifier.weight(1f))
+                                OutlinedButton(
+                                    onClick = {
+                                        store.update { s ->
+                                            s.classes.find { it.id == classroom.id }
+                                                ?.changePositives(student.id, active, -1)
+                                        }
+                                    },
+                                    enabled = !locked && continuous.positives > 0,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("−") }
+                                Text(
+                                    toFa(continuous.positives),
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                                Button(
+                                    onClick = {
+                                        store.update { s ->
+                                            s.classes.find { it.id == classroom.id }
+                                                ?.changePositives(student.id, active, 1)
+                                        }
+                                    },
+                                    enabled = !locked,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("+") }
+                            }
+                            Text(
+                                "اثر مثبت‌ها: +${toFa(formatNumber(continuous.positives * 0.25))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF15803D)
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    "نمره پایانی $termLabel",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Text(
+                    "نمره دستی استاد از ۲۰؛ ذخیره خودکار در همین نوبت",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            items(students, key = { "final-${it.id}" }) { student ->
+                val finalScore = classroom.finalScoresForTerm(active)[student.id]
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(student.name, 34.dp, student.photoPath)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(student.name, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (finalScore == null) "ثبت نشده" else "ثبت‌شده: ${toFa(formatNumber(finalScore))} از ۲۰",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedTextField(
+                            value = finalScore?.let { formatNumber(it) } ?: "",
+                            onValueChange = { raw ->
+                                if (!locked) {
+                                    store.update { s ->
+                                        val cc = s.classes.find { it.id == classroom.id } ?: return@update
+                                        val map = cc.finalScoresForTerm(active)
+                                        val number = raw.replace("٫", ".").toDoubleOrNull()
+                                        if (raw.isBlank() || number == null) {
+                                            map.remove(student.id)
+                                        } else {
+                                            map[student.id] = number.coerceIn(0.0, 20.0)
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !locked,
+                            modifier = Modifier.width(100.dp),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            label = { Text("از ۲۰") }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmingLock) {
+        val target = active
+        ConfirmDialog(
+            title = "نهایی کردن $termLabel",
+            message = "پس از نهایی شدن، ویرایش نمرات و آزمون‌های این نوبت بسته می‌شود. ادامه می‌دهید؟",
+            confirmText = "نهایی کن",
+            onConfirm = {
+                store.update { s ->
+                    val index = s.classes.indexOfFirst { it.id == classroom.id }
+                    if (index >= 0) {
+                        val current = s.classes[index]
+                        s.classes[index] = if (normalizeTerm(target) == "term2") {
+                            current.copy(term2Locked = true, activeTerm = "term2")
+                        } else {
+                            current.copy(term1Locked = true, activeTerm = "term2")
+                        }
+                    }
+                }
+                confirmingLock = false
+            },
+            onDismiss = { confirmingLock = false }
+        )
+    }
+
+    unlockingTerm?.let { target ->
+        val targetLabel = if (normalizeTerm(target) == "term2") "نوبت دوم" else "نوبت اول"
+        TermUnlockDialog(
+            termLabel = targetLabel,
+            onDismiss = { unlockingTerm = null },
+            onUnlocked = {
+                store.update { s ->
+                    val index = s.classes.indexOfFirst { it.id == classroom.id }
+                    if (index >= 0) {
+                        val current = s.classes[index]
+                        s.classes[index] = if (normalizeTerm(target) == "term2") {
+                            current.copy(term2Locked = false)
+                        } else {
+                            current.copy(term1Locked = false)
+                        }
+                    }
+                }
+                unlockingTerm = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun TermUnlockDialog(
+    termLabel: String,
+    onDismiss: () -> Unit,
+    onUnlocked: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var biometricInFlight by remember { mutableStateOf(false) }
+    val lockEnabled = LockManager.enabled
+    val biometricEnabled = LockManager.biometricEnabled
+    val biometricStatus = BiometricAuth.status(context)
+    val canUseBiometric = biometricEnabled && biometricStatus == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS && activity != null
+
+    fun authenticateBiometric() {
+        if (!canUseBiometric || biometricInFlight) return
+        val host = activity ?: return
+        biometricInFlight = true
+        error = ""
+        BiometricAuth.prompt(
+            activity = host,
+            onSuccess = {
+                biometricInFlight = false
+                onUnlocked()
+            },
+            onError = { _, _ ->
+                biometricInFlight = false
+                error = "ورود با اثر انگشت لغو یا رد شد؛ رمز را وارد کنید یا دوباره تلاش کنید"
+            },
+            onFailed = {
+                error = "اثر انگشت شناسایی نشد؛ دوباره تلاش کنید"
+            }
+        )
+    }
+
+    FormDialog(
+        title = "باز کردن $termLabel",
+        confirmText = "باز کردن با رمز",
+        confirmEnabled = lockEnabled && pin.isNotBlank(),
+        onDismiss = onDismiss,
+        onConfirm = {
+            if (LockManager.verifyPin(context, pin)) {
+                onUnlocked()
+            } else {
+                pin = ""
+                error = "رمز عبور اشتباه است"
+            }
+        }
+    ) {
+        Text(
+            "برای باز کردن قفل، رمز عبور برنامه یا اثر انگشت لازم است.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        if (!lockEnabled) {
+            Text(
+                "قفل برنامه فعال نیست. ابتدا از تنظیمات، قفل و رمز عبور را فعال کنید.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else {
+            OutlinedTextField(
+                value = pin,
+                onValueChange = {
+                    pin = it.filter { ch -> ch.isDigit() }.take(12)
+                    error = ""
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("رمز عبور") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+            )
+            if (biometricEnabled) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { authenticateBiometric() },
+                    enabled = canUseBiometric,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("ورود با اثر انگشت")
+                }
+                if (!canUseBiometric) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        BiometricAuth.statusMessage(biometricStatus),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+        if (error.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -698,10 +1050,12 @@ fun ExamsTab(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                Button(onClick = onAdd, shape = RoundedCornerShape(14.dp)) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("آزمون جدید")
+                if (!classroom.term1Locked || !classroom.term2Locked) {
+                    Button(onClick = onAdd, shape = RoundedCornerShape(14.dp)) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("آزمون جدید")
+                    }
                 }
             }
         }
@@ -710,6 +1064,7 @@ fun ExamsTab(
         } else {
             items(exams, key = { it.id }) { exam ->
                 val filled = classroom.grades[exam.id]?.values?.count { it > 0 } ?: 0
+                val locked = classroom.isTermLocked(exam.term)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -724,11 +1079,15 @@ fun ExamsTab(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = { onEdit(exam) }) {
-                                Icon(Icons.Filled.Edit, contentDescription = "ویرایش", modifier = Modifier.size(20.dp))
-                            }
-                            IconButton(onClick = { deleting = exam }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                            if (locked) {
+                                Pill("قفل", Color(0xFFB45309))
+                            } else {
+                                IconButton(onClick = { onEdit(exam) }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "ویرایش", modifier = Modifier.size(20.dp))
+                                }
+                                IconButton(onClick = { deleting = exam }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                                }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

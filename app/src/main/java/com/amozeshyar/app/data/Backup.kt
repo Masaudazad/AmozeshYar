@@ -318,6 +318,17 @@ object TeacherBackupIO {
         }
         addTermScores(classroom, classId, "term1", "نوبت اول", exams, grades)
         addTermScores(classroom, classId, "term2", "نوبت دوم", exams, grades)
+        val positives = parsePositives(classroom)
+        val term1FinalScores = parseFinalScores(classroom, "term1")
+        val term2FinalScores = parseFinalScores(classroom, "term2")
+        val term1Object = classroom.objectOrNull("term1")
+        val term2Object = classroom.objectOrNull("term2")
+        val term1Locked = classroom.bool("term1Locked")
+            ?: term1Object?.bool("locked")
+            ?: false
+        val term2Locked = classroom.bool("term2Locked")
+            ?: term2Object?.bool("locked")
+            ?: false
 
         val sessions = mutableListOf<ClassSession>()
         val sessionDates = mutableMapOf<String, String>()
@@ -497,6 +508,11 @@ object TeacherBackupIO {
             groups = groups,
             tardiness = tardiness,
             traffic = traffic,
+            positives = positives,
+            term1FinalScores = term1FinalScores,
+            term2FinalScores = term2FinalScores,
+            term1Locked = term1Locked,
+            term2Locked = term2Locked,
             weeklySchedule = weeklySchedule,
             weeklyUnits = (classroom.double("weeklyUnits")
                 ?: classroom.double("units")
@@ -614,15 +630,6 @@ object TeacherBackupIO {
             exams = exams,
             grades = grades
         )
-        addTermScore(
-            term = term,
-            classId = classId,
-            termKey = termKey,
-            field = "finalScores",
-            title = "پایانی $termLabel",
-            exams = exams,
-            grades = grades
-        )
     }
 
     private fun addTermScore(
@@ -646,6 +653,50 @@ object TeacherBackupIO {
             exams.add(Exam(id = examId, title = title, max = 20.0, date = "", term = termKey))
         }
         grades[examId] = scores
+    }
+
+    private fun parsePositives(classroom: JsonObject): MutableMap<String, MutableMap<String, Int>> {
+        val result = mutableMapOf<String, MutableMap<String, Int>>()
+        fun add(studentId: String, term: String, raw: Double?) {
+            val value = raw?.toInt() ?: return
+            if (value <= 0) return
+            result.getOrPut(studentId) { mutableMapOf() }[normalizeTerm(term)] = value
+        }
+        fun parseStudentMap(rows: JsonObject, fixedTerm: String? = null) {
+            for ((studentId, value) in rows.entrySet()) {
+                val termRows = value.objectOrNull()
+                if (termRows != null && fixedTerm == null) {
+                    for ((term, count) in termRows.entrySet()) {
+                        add(studentId, term, count.doubleOrNull())
+                    }
+                } else {
+                    add(studentId, fixedTerm ?: "term1", value.doubleOrNull())
+                }
+            }
+        }
+        classroom.objectOrNull("positives")?.let { parseStudentMap(it) }
+        classroom.objectOrNull("continuousBonus")?.let { parseStudentMap(it) }
+        for (termKey in listOf("term1", "term2")) {
+            val term = classroom.objectOrNull(termKey) ?: continue
+            term.objectOrNull("positives")?.let { parseStudentMap(it, termKey) }
+            term.objectOrNull("continuousBonus")?.let { parseStudentMap(it, termKey) }
+        }
+        return result
+    }
+
+    private fun parseFinalScores(classroom: JsonObject, termKey: String): MutableMap<String, Double> {
+        val result = mutableMapOf<String, Double>()
+        val groups = listOfNotNull(
+            classroom.objectOrNull("${termKey}FinalScores"),
+            classroom.objectOrNull(termKey)?.objectOrNull("finalScores")
+        )
+        for (rows in groups) {
+            for ((studentId, value) in rows.entrySet()) {
+                val score = value.doubleOrNull() ?: continue
+                result[studentId] = score.coerceIn(0.0, 20.0)
+            }
+        }
+        return result
     }
 
     private fun normalizeAttendance(raw: String): String {
@@ -694,6 +745,18 @@ object TeacherBackupIO {
         val primitive = asJsonPrimitive
         if (primitive.isBoolean) return null
         return primitive.asString.trim().toDoubleOrNull()
+    }
+
+    private fun JsonObject.bool(name: String): Boolean? {
+        val element = get(name) ?: return null
+        if (!element.isJsonPrimitive) return null
+        val primitive = element.asJsonPrimitive
+        if (primitive.isBoolean) return primitive.asBoolean
+        return when (primitive.asString.trim().lowercase()) {
+            "true", "1", "yes", "بله" -> true
+            "false", "0", "no", "خیر" -> false
+            else -> null
+        }
     }
 
     private fun JsonObject.long(name: String): Long {

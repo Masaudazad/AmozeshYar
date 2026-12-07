@@ -49,6 +49,8 @@ fun LockSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val enabled = LockManager.enabled
     val biometricEnabled = LockManager.biometricEnabled
+    val biometricStatus = BiometricAuth.status(context)
+    val biometricAvailable = biometricStatus == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
 
     var currentPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
@@ -214,14 +216,31 @@ fun LockSettingsScreen(onBack: () -> Unit) {
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                "در صورت پشتیبانی گوشی",
+                                if (biometricEnabled && !biometricAvailable) {
+                                    BiometricAuth.statusMessage(biometricStatus)
+                                } else {
+                                    "پس از تنظیم رمز، در صورت پشتیبانی گوشی"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (biometricEnabled && !biometricAvailable) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                         Switch(
                             checked = biometricEnabled,
-                            onCheckedChange = { LockManager.setBiometric(context, it) }
+                            onCheckedChange = { on ->
+                                if (on && !enabled) {
+                                    report(false, "ابتدا رمز عبور را تنظیم کنید")
+                                } else if (on && !biometricAvailable) {
+                                    report(false, BiometricAuth.statusMessage(biometricStatus))
+                                } else {
+                                    LockManager.setBiometric(context, on)
+                                    report(true, if (on) "ورود با اثر انگشت فعال شد" else "ورود با اثر انگشت غیرفعال شد")
+                                }
+                            }
                         )
                     }
                 }

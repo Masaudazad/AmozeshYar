@@ -139,6 +139,11 @@ data class ClassRoom(
     val groups: MutableList<StudentGroup> = mutableListOf(),
     val tardiness: MutableList<TardinessRecord> = mutableListOf(),
     val traffic: MutableList<TrafficEvent> = mutableListOf(),
+    val positives: MutableMap<String, MutableMap<String, Int>> = mutableMapOf(),
+    val term1FinalScores: MutableMap<String, Double> = mutableMapOf(),
+    val term2FinalScores: MutableMap<String, Double> = mutableMapOf(),
+    val term1Locked: Boolean = false,
+    val term2Locked: Boolean = false,
     val weeklySchedule: WeeklySchedule = WeeklySchedule(),
     val weeklyUnits: Int = 1,
     var activeTerm: String = "term1",
@@ -296,4 +301,57 @@ fun TeacherState.currentClassIds(dateIso: String, nowTime: String): Set<String> 
                 minutesOfDay(row.end)?.let { now <= it } == true
         }
     }.map { it.id }.toSet()
+}
+
+
+fun normalizeTerm(term: String): String = if (term == "term2") "term2" else "term1"
+
+fun ClassRoom.examsForTerm(term: String): List<Exam> {
+    val key = normalizeTerm(term)
+    return exams.filter { normalizeTerm(it.term) == key }
+}
+
+fun ClassRoom.isTermLocked(term: String): Boolean {
+    return if (normalizeTerm(term) == "term2") term2Locked else term1Locked
+}
+
+fun ClassRoom.finalScoresForTerm(term: String): MutableMap<String, Double> {
+    return if (normalizeTerm(term) == "term2") term2FinalScores else term1FinalScores
+}
+
+fun ClassRoom.positivesFor(studentId: String, term: String): Int {
+    return positives[studentId]?.get(normalizeTerm(term)) ?: 0
+}
+
+fun ClassRoom.changePositives(studentId: String, term: String, delta: Int) {
+    val key = normalizeTerm(term)
+    val byTerm = positives.getOrPut(studentId) { mutableMapOf() }
+    val next = ((byTerm[key] ?: 0) + delta).coerceAtLeast(0)
+    if (next == 0) byTerm.remove(key) else byTerm[key] = next
+    if (byTerm.isEmpty()) positives.remove(studentId)
+}
+
+fun examEquivalent20(raw: Double, max: Double): Double {
+    return (raw / max.coerceAtLeast(1.0)) * 20.0
+}
+
+data class ContinuousScore(
+    val average20: Double?,
+    val positives: Int,
+    val score: Double?,
+    val examCount: Int
+)
+
+fun ClassRoom.continuousFor(studentId: String, term: String): ContinuousScore {
+    val values = examsForTerm(term).mapNotNull { exam ->
+        grades[exam.id]?.get(studentId)?.let { examEquivalent20(it, exam.max) }
+    }
+    val positiveCount = positivesFor(studentId, term)
+    val average = values.takeIf { it.isNotEmpty() }?.average()
+    val score = if (average == null && positiveCount == 0) {
+        null
+    } else {
+        ((average ?: 0.0) + positiveCount * 0.25).coerceIn(0.0, 20.0)
+    }
+    return ContinuousScore(average, positiveCount, score, values.size)
 }

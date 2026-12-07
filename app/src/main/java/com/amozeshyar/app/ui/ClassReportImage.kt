@@ -31,7 +31,9 @@ data class ExamReportRow(
     val score: Double?,
     val classAverage: Double?,
     val rank: Int,
-    val passed: Boolean
+    val passed: Boolean,
+    val rawScore: Double? = null,
+    val max: Double = 20.0
 )
 
 data class ClassReportData(
@@ -331,7 +333,12 @@ object ClassReportImage {
             )
             drawCol(canvas, if (row.rank > 0) toFa(row.rank) else "—", right - 40f, ry + 17f, 80f, bp)
             drawCol(canvas, row.examTitle, right - 130f, ry + 17f, 200f, bp)
-            drawCol(canvas, row.score?.let { toFa(format1(it)) } ?: "—", right - 340f, ry + 17f, 100f, bp)
+            val scoreText = when {
+                row.score == null -> "—"
+                kotlin.math.abs(row.max - 20.0) < 0.001 -> toFa(format1(row.rawScore ?: row.score))
+                else -> "${toFa(format1(row.rawScore ?: 0.0))} از ${toFa(format1(row.max))} = ${toFa(format1(row.score))}"
+            }
+            drawCol(canvas, scoreText, right - 340f, ry + 17f, 100f, bp)
             drawCol(canvas, row.classAverage?.let { toFa(format1(it)) } ?: "—", right - 450f, ry + 17f, 140f, bp)
             drawCol(canvas, if (row.passed) "✓" else "✗", right - 600f, ry + 17f, 90f, bp.apply {
                 color = if (row.passed) Color.rgb(21, 128, 61) else Color.rgb(185, 28, 28)

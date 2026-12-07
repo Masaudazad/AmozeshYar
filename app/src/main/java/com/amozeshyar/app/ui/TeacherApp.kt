@@ -120,6 +120,7 @@ import com.amozeshyar.app.data.attendanceLabel
 import com.amozeshyar.app.data.classesIn
 import com.amozeshyar.app.data.currentClassIds
 import com.amozeshyar.app.data.ensureSchools
+import com.amozeshyar.app.data.isTermLocked
 import com.amozeshyar.app.data.schedulePatternMatches
 import com.amozeshyar.app.data.statusLabel
 import com.amozeshyar.app.data.uid
@@ -1378,6 +1379,8 @@ private fun ClassDetailScreen(
     var showExamDialog by remember { mutableStateOf(false) }
     var editingExam by remember { mutableStateOf<Exam?>(null) }
     var showBehaviorDialog by remember { mutableStateOf(false) }
+    var editingBehavior by remember { mutableStateOf<Behavior?>(null) }
+    var deletingBehavior by remember { mutableStateOf<Behavior?>(null) }
     var attendanceSessionId by remember { mutableStateOf<String?>(null) }
     var gradesExamId by remember { mutableStateOf<String?>(null) }
     var profileStudentId by remember { mutableStateOf<String?>(null) }
@@ -1495,8 +1498,10 @@ private fun ClassDetailScreen(
                     store = store,
                     classroom = classroom,
                     onAddExam = {
-                        editingExam = null
-                        showExamDialog = true
+                        if (!classroom.term1Locked || !classroom.term2Locked) {
+                            editingExam = null
+                            showExamDialog = true
+                        }
                     },
                     initialExamId = gradesExamId
                 )
@@ -1507,18 +1512,30 @@ private fun ClassDetailScreen(
                 }
                 8 -> BehaviorsTab(
                     classroom = classroom,
-                    onAdd = { showBehaviorDialog = true }
+                    onAdd = {
+                        editingBehavior = null
+                        showBehaviorDialog = true
+                    },
+                    onEdit = {
+                        editingBehavior = it
+                        showBehaviorDialog = true
+                    },
+                    onDelete = { deletingBehavior = it }
                 )
                 else -> ExamsTab(
                     store = store,
                     classroom = classroom,
                     onAdd = {
-                        editingExam = null
-                        showExamDialog = true
+                        if (!classroom.term1Locked || !classroom.term2Locked) {
+                            editingExam = null
+                            showExamDialog = true
+                        }
                     },
                     onEdit = {
-                        editingExam = it
-                        showExamDialog = true
+                        if (!classroom.isTermLocked(it.term)) {
+                            editingExam = it
+                            showExamDialog = true
+                        }
                     },
                     onDelete = { exam ->
                         store.update { s ->
@@ -1572,10 +1589,13 @@ private fun ClassDetailScreen(
     if (showExamDialog) {
         ExamFormDialog(
             existing = editingExam,
+            term1Locked = classroom.term1Locked,
+            term2Locked = classroom.term2Locked,
             onDismiss = { showExamDialog = false },
             onSave = { exam ->
                 store.update { s ->
                     val cc = s.classes.find { it.id == classId } ?: return@update
+                    if (cc.isTermLocked(exam.term)) return@update
                     val index = cc.exams.indexOfFirst { it.id == exam.id }
                     if (index >= 0) cc.exams[index] = exam else cc.exams.add(exam)
                 }
@@ -1587,13 +1607,35 @@ private fun ClassDetailScreen(
     if (showBehaviorDialog) {
         BehaviorFormDialog(
             students = classroom.students.toList(),
-            onDismiss = { showBehaviorDialog = false },
+            existing = editingBehavior,
+            onDismiss = {
+                showBehaviorDialog = false
+                editingBehavior = null
+            },
             onSave = { behavior ->
                 store.update { s ->
-                    s.classes.find { it.id == classId }?.behaviors?.add(behavior)
+                    val cc = s.classes.find { it.id == classId } ?: return@update
+                    val index = cc.behaviors.indexOfFirst { it.id == behavior.id }
+                    if (index >= 0) cc.behaviors[index] = behavior else cc.behaviors.add(behavior)
                 }
                 showBehaviorDialog = false
+                editingBehavior = null
             }
+        )
+    }
+
+    val deleteBehavior = deletingBehavior
+    if (deleteBehavior != null) {
+        ConfirmDialog(
+            title = "حذف رفتار",
+            message = "این مورد رفتاری حذف شود؟",
+            onConfirm = {
+                store.update { s ->
+                    s.classes.find { it.id == classId }?.behaviors?.removeAll { it.id == deleteBehavior.id }
+                }
+                deletingBehavior = null
+            },
+            onDismiss = { deletingBehavior = null }
         )
     }
 }
@@ -1834,6 +1876,7 @@ private fun GradesTab(
     val students = classroom.students.toList()
     val scores = if (exam != null) classroom.grades[exam.id] ?: emptyMap() else emptyMap()
     val filled = scores.values.count { it > 0 }
+    val locked = exam?.let { classroom.isTermLocked(it.term) } == true
 
     if (exam == null) {
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1865,7 +1908,19 @@ private fun GradesTab(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Pill("${toFa(filled)} از ${toFa(students.size)} نمره", Color(0xFF0891B2))
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick = onAddExam) { Text("آزمون جدید") }
+                        if (locked) {
+                            Pill("قفل نوبت", Color(0xFFB45309))
+                        } else {
+                            TextButton(onClick = onAddExam) { Text("آزمون جدید") }
+                        }
+                    }
+                    if (locked) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "این نوبت نهایی شده است؛ برای ویرایش، از تب نوبت‌ها آن را با رمز یا اثر انگشت باز کنید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFB45309)
+                        )
                     }
                     Spacer(Modifier.height(6.dp))
                     OutlinedButton(
@@ -1899,17 +1954,29 @@ private fun GradesTab(
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(student.name, 38.dp, student.photoPath)
                         Spacer(Modifier.width(10.dp))
-                        Text(student.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f)) {
+                            Text(student.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (value != null) {
+                                Text(
+                                    scoreEquivalentText(value, exam.max),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = if (value == null) "" else formatScore(value),
                             onValueChange = { raw ->
-                                store.update { s ->
-                                    val cc = s.classes.find { it.id == classroom.id } ?: return@update
-                                    val map = cc.grades.getOrPut(exam.id) { mutableMapOf() }
-                                    val number = raw.replace("٫", ".").toDoubleOrNull()
-                                    if (number == null || raw.isBlank()) map.remove(student.id) else map[student.id] = number.coerceIn(0.0, exam.max)
+                                if (!locked) {
+                                    store.update { s ->
+                                        val cc = s.classes.find { it.id == classroom.id } ?: return@update
+                                        val map = cc.grades.getOrPut(exam.id) { mutableMapOf() }
+                                        val number = raw.replace("٫", ".").toDoubleOrNull()
+                                        if (number == null || raw.isBlank()) map.remove(student.id) else map[student.id] = number.coerceIn(0.0, exam.max)
+                                    }
                                 }
                             },
+                            enabled = !locked,
                             modifier = Modifier.width(92.dp),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
@@ -1928,15 +1995,26 @@ private fun formatScore(value: Double): String {
 }
 
 @Composable
-private fun ExamFormDialog(existing: Exam? = null, onDismiss: () -> Unit, onSave: (Exam) -> Unit) {
+private fun ExamFormDialog(
+    existing: Exam? = null,
+    term1Locked: Boolean = false,
+    term2Locked: Boolean = false,
+    onDismiss: () -> Unit,
+    onSave: (Exam) -> Unit
+) {
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var max by remember { mutableStateOf(existing?.max?.let { formatScore(it) } ?: "20") }
     var date by remember { mutableStateOf(existing?.date ?: Jalali.todayIso()) }
-    var term by remember { mutableStateOf(existing?.term ?: "term1") }
+    var term by remember {
+        mutableStateOf(
+            existing?.term ?: if (term1Locked && !term2Locked) "term2" else "term1"
+        )
+    }
 
     FormDialog(
         title = if (existing == null) "آزمون جدید" else "ویرایش آزمون",
-        confirmEnabled = title.trim().isNotEmpty(),
+        confirmEnabled = title.trim().isNotEmpty() &&
+            !((term == "term1" && term1Locked) || (term == "term2" && term2Locked)),
         onDismiss = onDismiss,
         onConfirm = {
             onSave(
@@ -1956,14 +2034,29 @@ private fun ExamFormDialog(existing: Exam? = null, onDismiss: () -> Unit, onSave
         JalaliDateField("تاریخ آزمون", date, { date = it })
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = term == "term1", onClick = { term = "term1" }, label = { Text("نوبت اول") })
-            FilterChip(selected = term == "term2", onClick = { term = "term2" }, label = { Text("نوبت دوم") })
+            FilterChip(
+                selected = term == "term1",
+                onClick = { if (!term1Locked) term = "term1" },
+                enabled = !term1Locked,
+                label = { Text(if (term1Locked) "نوبت اول (قفل)" else "نوبت اول") }
+            )
+            FilterChip(
+                selected = term == "term2",
+                onClick = { if (!term2Locked) term = "term2" },
+                enabled = !term2Locked,
+                label = { Text(if (term2Locked) "نوبت دوم (قفل)" else "نوبت دوم") }
+            )
         }
     }
 }
 
 @Composable
-private fun BehaviorsTab(classroom: ClassRoom, onAdd: () -> Unit) {
+private fun BehaviorsTab(
+    classroom: ClassRoom,
+    onAdd: () -> Unit,
+    onEdit: (Behavior) -> Unit,
+    onDelete: (Behavior) -> Unit
+) {
     val behaviors = classroom.behaviors.sortedWith(compareByDescending<Behavior> { it.date }.thenByDescending { it.time }).toList()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1986,11 +2079,17 @@ private fun BehaviorsTab(classroom: ClassRoom, onAdd: () -> Unit) {
             }
         }
         if (behaviors.isEmpty()) {
-            item { EmptyState("🌟", "رفتاری ثبت نشده", "تشویق یا تذکرهای کلاس را اینجا ثبت کنید.") }
+            item { EmptyState("🌟", "رفتاری ثبت نشده", "تشویق، تذکر یا یادداشت‌های کلاس را اینجا ثبت کنید.") }
         } else {
             items(behaviors, key = { it.id }) { behavior ->
                 val studentName = classroom.students.find { it.id == behavior.studentId }?.name ?: "فراگیر"
                 val positive = behavior.kind == "positive"
+                val negative = behavior.kind == "negative"
+                val background = when {
+                    positive -> Color(0xFFDCFCE7)
+                    negative -> Color(0xFFFEE2E2)
+                    else -> Color(0xFFE2E8F0)
+                }
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -2001,19 +2100,23 @@ private fun BehaviorsTab(classroom: ClassRoom, onAdd: () -> Unit) {
                             Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(if (positive) Color(0xFFDCFCE7) else Color(0xFFFEE2E2)),
+                                .background(background),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(if (positive) "🌟" else "⚠️", fontSize = 20.sp)
+                            Text(if (positive) "🌟" else if (negative) "⚠️" else "📝", fontSize = 20.sp)
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(studentName, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                Pill(
-                                    if (positive) "+${toFa(behavior.points)}" else "-${toFa(behavior.points)}",
-                                    if (positive) Color(0xFF15803D) else Color(0xFFB91C1C)
-                                )
+                                if (positive || negative) {
+                                    Pill(
+                                        if (positive) "+${toFa(behavior.points)}" else "-${toFa(behavior.points)}",
+                                        if (positive) Color(0xFF15803D) else Color(0xFFB91C1C)
+                                    )
+                                } else {
+                                    Pill("یادداشت", Color(0xFF475569))
+                                }
                             }
                             if (behavior.title.isNotBlank()) {
                                 Text(behavior.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
@@ -2027,6 +2130,19 @@ private fun BehaviorsTab(classroom: ClassRoom, onAdd: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Column {
+                            IconButton(onClick = { onEdit(behavior) }) {
+                                Icon(Icons.Filled.Edit, contentDescription = "ویرایش", modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = { onDelete(behavior) }) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = "حذف",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2037,31 +2153,37 @@ private fun BehaviorsTab(classroom: ClassRoom, onAdd: () -> Unit) {
 @Composable
 private fun BehaviorFormDialog(
     students: List<Student>,
+    existing: Behavior? = null,
     onDismiss: () -> Unit,
     onSave: (Behavior) -> Unit
 ) {
-    var studentId by remember { mutableStateOf(students.firstOrNull()?.id ?: "") }
-    var kind by remember { mutableStateOf("positive") }
-    var title by remember { mutableStateOf("") }
-    var points by remember { mutableStateOf("1") }
-    var note by remember { mutableStateOf("") }
+    var studentId by remember { mutableStateOf(existing?.studentId?.takeIf { id -> students.any { it.id == id } } ?: students.firstOrNull()?.id ?: "") }
+    var kind by remember { mutableStateOf(existing?.kind ?: "positive") }
+    var title by remember { mutableStateOf(existing?.title ?: "") }
+    var points by remember { mutableStateOf(existing?.points?.toString() ?: "1") }
+    var note by remember { mutableStateOf(existing?.note ?: "") }
+    val now = Calendar.getInstance()
+    var date by remember { mutableStateOf(existing?.date ?: Jalali.todayIso()) }
+    var time by remember {
+        mutableStateOf(
+            existing?.time ?: String.format("%02d:%02d", now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE))
+        )
+    }
 
     FormDialog(
-        title = "ثبت رفتار",
-        confirmEnabled = students.isNotEmpty(),
+        title = if (existing == null) "ثبت رفتار" else "ویرایش رفتار",
+        confirmEnabled = students.isNotEmpty() && studentId.isNotBlank(),
         onDismiss = onDismiss,
         onConfirm = {
-            val now = Calendar.getInstance()
             onSave(
-                Behavior(
-                    id = uid(),
+                (existing ?: Behavior(id = uid())).copy(
                     studentId = studentId,
                     kind = kind,
                     title = title.trim(),
-                    points = points.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                    points = if (kind == "note") 0 else points.toIntOrNull()?.coerceAtLeast(0) ?: 0,
                     note = note.trim(),
-                    date = Jalali.todayIso(),
-                    time = String.format("%02d:%02d", now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE))
+                    date = date,
+                    time = time
                 )
             )
         }
@@ -2088,13 +2210,24 @@ private fun BehaviorFormDialog(
                     onClick = { kind = "negative" },
                     label = { Text("تذکر ⚠️") }
                 )
+                FilterChip(
+                    selected = kind == "note",
+                    onClick = { kind = "note" },
+                    label = { Text("یادداشت 📝") }
+                )
             }
             Spacer(Modifier.height(10.dp))
             AppTextField(title, { title = it }, "عنوان (اختیاری)")
-            Spacer(Modifier.height(10.dp))
-            AppTextField(points, { points = it }, "امتیاز", keyboardType = KeyboardType.Number)
+            if (kind != "note") {
+                Spacer(Modifier.height(10.dp))
+                AppTextField(points, { points = it }, "امتیاز", keyboardType = KeyboardType.Number)
+            }
             Spacer(Modifier.height(10.dp))
             AppTextField(note, { note = it }, "توضیح", singleLine = false)
+            Spacer(Modifier.height(10.dp))
+            JalaliDateField("تاریخ رفتار", date, { date = it })
+            Spacer(Modifier.height(10.dp))
+            TimeField("ساعت رفتار", time, { time = it })
         }
     }
 }

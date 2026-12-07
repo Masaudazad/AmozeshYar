@@ -80,6 +80,7 @@ import com.amozeshyar.app.data.PhotoStore
 import com.amozeshyar.app.data.Student
 import com.amozeshyar.app.data.StudentLeave
 import com.amozeshyar.app.data.TeacherState
+import com.amozeshyar.app.data.examEquivalent20
 import com.amozeshyar.app.data.uid
 import com.amozeshyar.app.util.Jalali
 import com.amozeshyar.app.util.toFa
@@ -289,12 +290,56 @@ fun StudentProfileScreen(
                 val records = currentClass.attendance.filter { it.studentId == student.id }
                 val absences = records.count { it.status == "absent" }
                 val lates = records.count { it.status == "late" }
-                val scores = currentClass.grades.values.mapNotNull { it[student.id] }
+                val scores = currentClass.exams.mapNotNull { exam ->
+                    currentClass.grades[exam.id]?.get(student.id)?.let { examEquivalent20(it, exam.max) }
+                }
                 val average = if (scores.isEmpty()) null else scores.average()
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SummaryBox("غیبت", toFa(absences), Modifier.weight(1f))
                     SummaryBox("تأخیر", toFa(lates), Modifier.weight(1f))
-                    SummaryBox("میانگین", average?.let { toFa(String.format("%.2f", it)) } ?: "—", Modifier.weight(1f))
+                    SummaryBox("میانگین از ۲۰", average?.let { toFa(String.format("%.2f", it)) } ?: "—", Modifier.weight(1f))
+                }
+            }
+
+            item {
+                val examScores = currentClass.exams
+                    .sortedByDescending { it.date }
+                    .mapNotNull { exam ->
+                        val raw = currentClass.grades[exam.id]?.get(student.id) ?: return@mapNotNull null
+                        Triple(exam, raw, examEquivalent20(raw, exam.max))
+                    }
+                if (examScores.isNotEmpty()) {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("نمرات آزمون‌ها", fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            examScores.forEach { (exam, raw, equivalent) ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(exam.title, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            scoreEquivalentText(raw, exam.max),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        toFa(formatNumber(equivalent)) + " از ۲۰",
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF2563EB)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

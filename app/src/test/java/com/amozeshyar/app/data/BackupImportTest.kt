@@ -156,6 +156,10 @@ class BackupImportTest {
             schoolId = school.id,
             icon = "data:image/png;base64,CLASS",
             weeklyUnits = 2,
+            positives = mutableMapOf("student-rt" to mutableMapOf("term1" to 2)),
+            term1FinalScores = mutableMapOf("student-rt" to 17.5),
+            term2FinalScores = mutableMapOf("student-rt" to 15.0),
+            term1Locked = true,
             traffic = mutableListOf(
                 TrafficEvent(
                     id = "traffic-rt",
@@ -207,6 +211,12 @@ class BackupImportTest {
         assertEquals(1, restoredClass.traffic.size)
         assertEquals("traffic-rt", restoredClass.traffic.first().id)
         assertEquals("08:18", restoredClass.traffic.first().inTime)
+        assertEquals(2, restoredClass.positivesFor("student-rt", "term1"))
+        assertEquals(17.5, restoredClass.finalScoresForTerm("term1")["student-rt"] ?: 0.0, 0.001)
+        assertEquals(15.0, restoredClass.finalScoresForTerm("term2")["student-rt"] ?: 0.0, 0.001)
+        assertTrue(restoredClass.isTermLocked("term1"))
+        assertFalse(restoredClass.isTermLocked("term2"))
+        assertEquals(0.5, restoredClass.continuousFor("student-rt", "term1").score ?: 0.0, 0.001)
     }
 
     @Test
@@ -223,6 +233,12 @@ class BackupImportTest {
                       "id": "class-traffic",
                       "name": "ریاضی",
                       "weeklyUnits": 3,
+                      "term1": {
+                        "locked": true,
+                        "finalScores": {"student-1": 18.5},
+                        "positives": {"student-1": 3}
+                      },
+                      "term2FinalScores": {"student-1": 12.25},
                       "trafficEvents": [
                         {
                           "id": "traffic-1",
@@ -257,6 +273,10 @@ class BackupImportTest {
         assertEquals("data:image/png;base64,TEACHER", state.teacherPhotoPath)
         val classroom = state.classes.first()
         assertEquals(3, classroom.weeklyUnits)
+        assertTrue(classroom.isTermLocked("term1"))
+        assertEquals(18.5, classroom.finalScoresForTerm("term1")["student-1"] ?: 0.0, 0.001)
+        assertEquals(12.25, classroom.finalScoresForTerm("term2")["student-1"] ?: 0.0, 0.001)
+        assertEquals(3, classroom.positivesFor("student-1", "term1"))
         assertEquals(1, classroom.traffic.size)
         assertEquals("08:10", classroom.traffic.first().outTime)
         assertEquals("08:20", classroom.traffic.first().inTime)
@@ -273,6 +293,30 @@ class BackupImportTest {
         assertEquals(0.25, trafficPenalty(10), 0.001)
         assertEquals(0.5, trafficPenalty(11), 0.001)
         assertEquals(0.75, trafficPenalty(14), 0.001)
+    }
+
+    @Test
+    fun convertsRawScoresToEquivalent20AndContinuousBonus() {
+        val classroom = ClassRoom(
+            id = "class-score",
+            exams = mutableListOf(
+                Exam(id = "e1", title = "آزمون ۵", max = 5.0, term = "term1"),
+                Exam(id = "e2", title = "آزمون ۲۰", max = 20.0, term = "term1")
+            ),
+            grades = mutableMapOf(
+                "e1" to mutableMapOf("s1" to 4.0),
+                "e2" to mutableMapOf("s1" to 10.0)
+            ),
+            positives = mutableMapOf("s1" to mutableMapOf("term1" to 2)),
+            students = mutableListOf(Student(id = "s1", name = "فراگیر"))
+        )
+        assertEquals(16.0, examEquivalent20(4.0, 5.0), 0.001)
+        val continuous = classroom.continuousFor("s1", "term1")
+        assertEquals(13.0, continuous.average20 ?: 0.0, 0.001)
+        assertEquals(2, continuous.positives)
+        assertEquals(13.5, continuous.score ?: 0.0, 0.001)
+        assertEquals(0.0, examEquivalent20(0.0, 5.0), 0.001)
+        assertEquals(20.0, examEquivalent20(5.0, 5.0), 0.001)
     }
 
     @Test
