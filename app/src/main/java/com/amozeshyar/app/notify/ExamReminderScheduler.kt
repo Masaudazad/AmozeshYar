@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.amozeshyar.app.data.Exam
@@ -17,6 +18,7 @@ import com.google.gson.Gson
 import java.util.Calendar
 
 object ExamReminderScheduler {
+    private const val TAG = "ExamReminder"
     const val CHANNEL_ID = "exam_reminders"
     private const val PREFS = "exam_reminders_prefs"
     private const val KEY_PREFIX = "exam_"
@@ -95,6 +97,7 @@ object ExamReminderScheduler {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
+            Log.w(TAG, "POST_NOTIFICATIONS not granted; skipping reminder ${saved.id}")
             return
         }
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
@@ -140,9 +143,12 @@ object ExamReminderScheduler {
             if (exact) {
                 manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
             } else {
+                Log.w(TAG, "Exact alarm not allowed; using inexact alarm for ${saved.id}")
                 manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
             }
             true
+        }.onFailure {
+            Log.e(TAG, "Failed to schedule exam reminder ${saved.id}", it)
         }.getOrDefault(false)
     }
 

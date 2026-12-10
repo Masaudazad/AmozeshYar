@@ -1820,7 +1820,14 @@ private fun ClassDetailScreen(
                     val index = cc.exams.indexOfFirst { it.id == exam.id }
                     if (index >= 0) cc.exams[index] = exam else cc.exams.add(exam)
                 }
-                ExamReminderScheduler.schedule(context, exam, classroom.name)
+                val scheduled = ExamReminderScheduler.schedule(context, exam, classroom.name)
+                if (exam.date.isNotBlank() && !scheduled) {
+                    Toast.makeText(
+                        context,
+                        "یادآوری ثبت نشد: تاریخ آزمون گذشته است یا دسترسی زمان‌بندی آلارم در دسترس نیست",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 onNeedNotificationPermission()
                 showExamDialog = false
             }
