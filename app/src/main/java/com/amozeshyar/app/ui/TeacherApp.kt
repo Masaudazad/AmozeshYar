@@ -1,5 +1,9 @@
 package com.amozeshyar.app.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,6 +60,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -96,9 +101,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.amozeshyar.app.data.AppInfo
 import com.amozeshyar.app.data.AppUpdates
 import com.amozeshyar.app.data.Appointment
@@ -121,10 +128,11 @@ import com.amozeshyar.app.data.classesIn
 import com.amozeshyar.app.data.currentClassIds
 import com.amozeshyar.app.data.ensureSchools
 import com.amozeshyar.app.data.isTermLocked
-import com.amozeshyar.app.data.schedulePatternMatches
 import com.amozeshyar.app.data.upcomingClassIds
+import com.amozeshyar.app.data.schedulePatternMatches
 import com.amozeshyar.app.data.statusLabel
 import com.amozeshyar.app.data.uid
+import com.amozeshyar.app.notify.ExamReminderScheduler
 import com.amozeshyar.app.sync.CloudSync
 import com.amozeshyar.app.util.Jalali
 import com.amozeshyar.app.util.toFa
@@ -157,11 +165,32 @@ fun TeacherApp(
     var pickerMode by remember { mutableStateOf<String?>(null) }
     var overlay by remember { mutableStateOf<TeacherOverlay?>(null) }
     var showWhatsNew by remember { mutableStateOf(AppUpdates.shouldShow(context)) }
+    var showExitDialog by remember { mutableStateOf(false) }
+    var pendingExitAfterBackup by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val online = CloudSync.isValidCode(state.connectCode)
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            Toast.makeText(context, "اجازه اعلان داده نشد؛ یادآوری آزمون در نوار اعلان نمایش داده نمی‌شود", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     LaunchedEffect(Unit) {
         store.update { it.ensureSchools() }
+        ExamReminderScheduler.ensureChannel(context)
+        ExamReminderScheduler.rescheduleSaved(context)
+        if (store.value.classes.any { it.exams.isNotEmpty() }) {
+            requestNotificationPermissionIfNeeded()
+        }
     }
 
     LaunchedEffect(state.connectCode) {
@@ -191,9 +220,16 @@ fun TeacherApp(
                 }
             }.onSuccess {
                 Toast.makeText(context, "پشتیبان استاد ذخیره شد", Toast.LENGTH_SHORT).show()
+                if (pendingExitAfterBackup) {
+                    pendingExitAfterBackup = false
+                    (context as? Activity)?.finish()
+                }
             }.onFailure {
                 Toast.makeText(context, "خطا در ذخیره پشتیبان", Toast.LENGTH_SHORT).show()
+                pendingExitAfterBackup = false
             }
+        } else {
+            pendingExitAfterBackup = false
         }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -219,13 +255,45 @@ fun TeacherApp(
         closeDrawer()
     }
 
-    BackHandler(enabled = openClassId != null || pickerMode != null || overlay != null || drawerState.isOpen) {
+    BackHandler(enabled = true) {
         when {
+            showExitDialog -> showExitDialog = false
+            showWhatsNew -> showWhatsNew = false
             overlay != null -> overlay = null
             pickerMode != null -> pickerMode = null
             openClassId != null -> openClassId = null
             drawerState.isOpen -> closeDrawer()
+            tab != 0 -> tab = 0
+            else -> showExitDialog = true
         }
+    }
+
+    if (showExitDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitDialog = false },
+            title = { Text("خروج از برنامه", fontWeight = FontWeight.Bold) },
+            text = { Text("قبل از خروج می‌توانید از اطلاعات پشتیبان بگیرید. کدام گزینه را انتخاب می‌کنید؟") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExitDialog = false
+                        pendingExitAfterBackup = true
+                        exportLauncher.launch(TeacherBackupIO.fileName(store.value))
+                    }
+                ) { Text("ذخیره با پشتیبان‌گیری") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { showExitDialog = false }) { Text("ادامه کار") }
+                    TextButton(
+                        onClick = {
+                            showExitDialog = false
+                            (context as? Activity)?.finish()
+                        }
+                    ) { Text("خروج بدون پشتیبان") }
+                }
+            }
+        )
     }
 
     if (showWhatsNew) {
@@ -272,7 +340,8 @@ fun TeacherApp(
             store = store,
             classId = currentClassId,
             initialTab = classDetailTab,
-            onBack = { openClassId = null }
+            onBack = { openClassId = null },
+            onNeedNotificationPermission = { requestNotificationPermissionIfNeeded() }
         )
         return
     }
@@ -328,25 +397,6 @@ fun TeacherApp(
                     onMenu = { scope.launch { drawerState.open() } }
                 )
             },
-            bottomBar = {
-                OldTeacherBottomBar(
-                    selected = when (tab) {
-                        2 -> 2
-                        4 -> 4
-                        else -> 0
-                    },
-                    onSelect = { selected ->
-                        when (selected) {
-                            0 -> tab = 0
-                            1 -> tab = 1
-                            2 -> tab = 2
-                            4 -> tab = 4
-                            5 -> pickerMode = "behaviors"
-                            6 -> pickerMode = "exams"
-                        }
-                    }
-                )
-            },
             floatingActionButton = {
                 if (tab == 1) {
                     FloatingActionButton(
@@ -373,9 +423,14 @@ fun TeacherApp(
                         state = state,
                         onOpenClasses = { tab = 1 },
                         onOpenClass = { openClassId = it },
+                        onOpenSchedule = { tab = 2 },
                         onOpenAppointments = { tab = 3 },
                         onOpenBehaviors = { pickerMode = "behaviors" },
-                        onOpenExams = { pickerMode = "exams" }
+                        onOpenExams = { pickerMode = "exams" },
+                        onOpenExamClass = { id ->
+                            classDetailTab = 9
+                            openClassId = id
+                        }
                     )
                     1 -> TeacherClasses(
                         state = state,
@@ -751,9 +806,11 @@ private fun TeacherHome(
     state: TeacherState,
     onOpenClasses: () -> Unit,
     onOpenClass: (String) -> Unit,
+    onOpenSchedule: () -> Unit,
     onOpenAppointments: () -> Unit,
     onOpenBehaviors: () -> Unit,
-    onOpenExams: () -> Unit
+    onOpenExams: () -> Unit,
+    onOpenExamClass: (String) -> Unit
 ) {
     val classes = state.classes.toList()
     val studentsCount = classes.sumOf { it.students.size }
@@ -773,6 +830,11 @@ private fun TeacherHome(
     } + state.schedule)
         .filter { it.day == currentWeekdayIndex() && schedulePatternMatches(it, today) }
         .sortedBy { it.start }
+    val upcomingExams = state.classes
+        .flatMap { classroom -> classroom.exams.map { classroom to it } }
+        .filter { it.second.date >= today }
+        .sortedBy { it.second.date }
+        .take(3)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -789,35 +851,35 @@ private fun TeacherHome(
         item {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCard(
+                    HomeStatCard(
                         toFa(classes.size),
                         "کلاس",
                         Icons.Filled.School,
-                        Color(0xFF4F46E5),
+                        Color(0xFF2563EB),
                         Modifier.weight(1f)
                     )
-                    StatCard(
+                    HomeStatCard(
                         toFa(studentsCount),
                         "فراگیر",
                         Icons.Filled.Person,
-                        Color(0xFF0891B2),
+                        Color(0xFF059669),
                         Modifier.weight(1f)
                     )
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCard(
+                    HomeStatCard(
                         toFa(todayAppointments.size),
                         "قرار امروز",
                         Icons.Filled.DateRange,
                         Color(0xFFD97706),
                         Modifier.weight(1f)
                     )
-                    StatCard(
+                    HomeStatCard(
                         toFa(pending),
                         "در انتظار تأیید",
                         Icons.Filled.Notifications,
-                        Color(0xFFDB2777),
+                        Color(0xFF7C3AED),
                         Modifier.weight(1f)
                     )
                 }
@@ -831,16 +893,18 @@ private fun TeacherHome(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 QuickAction(
-                    title = "ثبت حضور",
-                    emoji = "✅",
+                    title = "مدیریت کلاس‌ها",
+                    emoji = "📚",
+                    color = Color(0xFF2563EB),
                     modifier = Modifier.weight(1f),
                     onClick = onOpenClasses
                 )
                 QuickAction(
-                    title = "قرار جدید",
+                    title = "برنامه هفتگی",
                     emoji = "🗓",
+                    color = Color(0xFF0891B2),
                     modifier = Modifier.weight(1f),
-                    onClick = onOpenAppointments
+                    onClick = onOpenSchedule
                 )
             }
         }
@@ -854,14 +918,52 @@ private fun TeacherHome(
                 QuickAction(
                     title = "گزارش رفتار",
                     emoji = "📝",
+                    color = Color(0xFFD97706),
                     modifier = Modifier.weight(1f),
                     onClick = onOpenBehaviors
                 )
                 QuickAction(
                     title = "آزمون‌ها",
                     emoji = "📊",
+                    color = Color(0xFF7C3AED),
                     modifier = Modifier.weight(1f),
                     onClick = onOpenExams
+                )
+            }
+        }
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickAction(
+                    title = "قرار جدید",
+                    emoji = "📅",
+                    color = Color(0xFF059669),
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenAppointments
+                )
+            }
+        }
+        item {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                SectionTitle("آزمون‌های نزدیک") {
+                    TextButton(onClick = onOpenExams) { Text("همه") }
+                }
+            }
+        }
+        if (upcomingExams.isEmpty()) {
+            item {
+                EmptyState("📊", "آزمون نزدیکی ثبت نشده", "با ثبت آزمون، یادآوری در نوار اعلان و همین بخش نمایش داده می‌شود.")
+            }
+        } else {
+            items(upcomingExams, key = { "upcoming-exam-${it.second.id}" }) { (classroom, exam) ->
+                UpcomingExamCard(
+                    className = classroom.name,
+                    exam = exam,
+                    onClick = { onOpenExamClass(classroom.id) }
                 )
             }
         }
@@ -925,18 +1027,120 @@ private fun TeacherHome(
 }
 
 @Composable
-private fun QuickAction(title: String, emoji: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun HomeStatCard(
+    value: String,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
     Card(
-        modifier
+        modifier,
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = color),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(
+                value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.92f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickAction(
+    title: String,
+    emoji: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = color),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(emoji, fontSize = 24.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpcomingExamCard(className: String, exam: Exam, onClick: () -> Unit) {
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(emoji, fontSize = 22.sp)
-            Spacer(Modifier.width(8.dp))
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFEDE9FE)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("📊", fontSize = 20.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    exam.title.ifBlank { "آزمون" },
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    className + " • " + Jalali.faJalali(exam.date),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Pill("نزدیک", Color(0xFF7C3AED))
         }
     }
 }
@@ -1371,8 +1575,10 @@ private fun ClassDetailScreen(
     store: JsonStore<TeacherState>,
     classId: String,
     initialTab: Int = 0,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onNeedNotificationPermission: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val state = store.value
     val classroom = state.classes.find { it.id == classId }
     if (classroom == null) {
@@ -1558,6 +1764,7 @@ private fun ClassDetailScreen(
                                 cc.grades.remove(exam.id)
                             }
                         }
+                        ExamReminderScheduler.cancel(context, exam.id)
                     },
                     onOpenGrades = { exam ->
                         gradesExamId = exam.id
@@ -1613,6 +1820,8 @@ private fun ClassDetailScreen(
                     val index = cc.exams.indexOfFirst { it.id == exam.id }
                     if (index >= 0) cc.exams[index] = exam else cc.exams.add(exam)
                 }
+                ExamReminderScheduler.schedule(context, exam, classroom.name)
+                onNeedNotificationPermission()
                 showExamDialog = false
             }
         )
@@ -2065,6 +2274,38 @@ private fun ExamFormDialog(
 }
 
 @Composable
+private fun BehaviorStatCard(value: String, label: String, color: Color, modifier: Modifier = Modifier) {
+    Card(
+        modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = color),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                value,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.92f),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
 private fun BehaviorsTab(
     classroom: ClassRoom,
     onAdd: () -> Unit,
@@ -2072,11 +2313,21 @@ private fun BehaviorsTab(
     onDelete: (Behavior) -> Unit
 ) {
     val behaviors = classroom.behaviors.sortedWith(compareByDescending<Behavior> { it.date }.thenByDescending { it.time }).toList()
+    val positiveCount = behaviors.count { it.kind == "positive" }
+    val negativeCount = behaviors.count { it.kind == "negative" }
+    val noteCount = behaviors.count { it.kind != "positive" && it.kind != "negative" }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BehaviorStatCard(toFa(positiveCount), "مثبت", Color(0xFF059669), Modifier.weight(1f))
+                BehaviorStatCard(toFa(negativeCount), "منفی", Color(0xFFDC2626), Modifier.weight(1f))
+                BehaviorStatCard(toFa(noteCount), "یادداشت", Color(0xFF475569), Modifier.weight(1f))
+            }
+        }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(

@@ -22,7 +22,7 @@ class MainActivity : FragmentActivity() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                    if (LockManager.enabled && km?.isKeyguardLocked == true) {
+                    if (LockManager.enabled && km?.isDeviceSecure == true) {
                         deviceWasLocked = true
                     }
                 }
@@ -53,14 +53,24 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
+    override fun onResume() {
+        super.onResume()
         LicenseManager.refresh(this)
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (LockManager.enabled && deviceWasLocked && km?.isKeyguardLocked == false) {
             LockManager.lock()
             deviceWasLocked = false
         }
+    }
+
+    override fun onPause() {
+        if (!isChangingConfigurations) {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            if (LockManager.enabled && km?.isKeyguardLocked == true) {
+                deviceWasLocked = true
+            }
+        }
+        super.onPause()
     }
 
     override fun onStop() {
