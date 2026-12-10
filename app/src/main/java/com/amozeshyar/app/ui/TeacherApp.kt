@@ -1074,6 +1074,7 @@ private fun ThinActionRow(title: String, subtitle: String, emoji: String, onClic
     }
 }
 
+@Composable
 private fun HomeStatCard(
     value: String,
     label: String,
