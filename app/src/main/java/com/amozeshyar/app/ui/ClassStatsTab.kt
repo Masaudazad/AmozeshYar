@@ -93,7 +93,7 @@ fun computeClassStats(classroom: ClassRoom, examId: String?): ClassStats {
         StudentAverage(item.first, average, item.third, if (average != null) lastRank else 0)
     }
     val averages = ranked.mapNotNull { it.average }
-    val classAverage = averages.takeIf { it.isNotEmpty() }?.average()
+    val classAverage = averages.takeIf { it.isNotEmpty() }?.let { com.amozeshyar.app.data.roundToQuarter(it.average()) }
     val passed = ranked.count { it.average != null && it.average >= 10.0 }
     val failed = ranked.count { it.average != null && it.average < 10.0 }
     val scopeTitle = if (examId.isNullOrBlank()) {
@@ -187,7 +187,7 @@ fun classReportText(classroom: ClassRoom, state: TeacherState, stats: ClassStats
 }
 
 fun formatNumber(value: Double): String {
-    return if (value % 1.0 == 0.0) value.toInt().toString() else String.format("%.1f", value)
+    return com.amozeshyar.app.data.formatScore2(value)
 }
 
 fun scoreEquivalentText(raw: Double, max: Double): String {

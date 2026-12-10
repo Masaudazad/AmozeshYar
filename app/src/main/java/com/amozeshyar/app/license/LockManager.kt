@@ -31,8 +31,8 @@ object LockManager {
         initialized = true
         enabled = SecureStore.get(context, K_ENABLED) == "1" && hasPin(context)
         biometricEnabled = enabled && SecureStore.get(context, K_BIO) == "1"
-        // Lock only after a real device lock event; do not lock on normal app start/minimize.
-        locked = false
+        // Cold start / full reopen: require authentication when app lock is enabled.
+        locked = enabled
     }
 
     fun hasPin(context: Context): Boolean = SecureStore.get(context, K_HASH) != null

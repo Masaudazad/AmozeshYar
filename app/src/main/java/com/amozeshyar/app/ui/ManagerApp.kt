@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +79,23 @@ import com.amozeshyar.app.data.UiPrefs
 import com.amozeshyar.app.data.uid
 import com.amozeshyar.app.util.Jalali
 import com.amozeshyar.app.util.toFa
+import android.app.Activity
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.amozeshyar.app.sync.CloudSync
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import com.google.gson.Gson
 
 @Composable
@@ -89,11 +107,15 @@ fun ManagerApp(
 ) {
     val state = store.value
     val context = LocalContext.current
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(0) } // 0 home,1 students,2 reports,3 appointments,4 more
     var openStudentKey by remember { mutableStateOf<String?>(null) }
     var showProfile by remember { mutableStateOf(false) }
     var showQuota by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<String?>(null) }
+    var showExitDialog by remember { mutableStateOf(false) }
+    var pendingExitAfterBackup by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     val reports = ReportEngine.buildStudentReports(state.imports)
     val openReport = reports.find { it.key == openStudentKey }
 
@@ -141,83 +163,178 @@ fun ManagerApp(
         }
     }
 
-    BackHandler(enabled = openReport != null || showQuota || overlay != null) {
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(Gson().toJson(store.value).toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(context, "پشتیبان مدیر ذخیره شد", Toast.LENGTH_SHORT).show()
+                if (pendingExitAfterBackup) {
+                    pendingExitAfterBackup = false
+                    (context as? Activity)?.finish()
+                }
+            }.onFailure {
+                Toast.makeText(context, "خطا در ذخیره پشتیبان", Toast.LENGTH_SHORT).show()
+                pendingExitAfterBackup = false
+            }
+        } else {
+            pendingExitAfterBackup = false
+        }
+    }
+
+    fun closeDrawer() { scope.launch { drawerState.close() } }
+
+    LaunchedEffect(Unit) {
+        runCatching { com.amozeshyar.app.data.HolidayRepo.ensureYear(context, Jalali.todayIso()) }
+    }
+
+    LaunchedEffect(state.connectCode) {
+        val code = state.connectCode
+        if (CloudSync.isValidCode(code)) {
+            while (true) {
+                try {
+                    val result = CloudSync.fetch(code, store.value.lastSync)
+                    if (result.appointments.isNotEmpty() || result.newestSeconds > store.value.lastSync) {
+                        store.update { s ->
+                            CloudSync.mergeInto(s.appointments, result.appointments)
+                            if (result.newestSeconds > s.lastSync) s.lastSync = result.newestSeconds
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+                kotlinx.coroutines.delay(12000L)
+            }
+        }
+    }
+
+    BackHandler(enabled = true) {
         when {
+            showExitDialog -> showExitDialog = false
             overlay != null -> overlay = null
             showQuota -> showQuota = false
-            else -> openStudentKey = null
+            showProfile -> showProfile = false
+            openReport != null -> openStudentKey = null
+            drawerState.isOpen -> closeDrawer()
+            tab != 0 -> tab = 0
+            else -> showExitDialog = true
         }
     }
 
-    if (overlay == "theme") {
-        ThemeSettingsScreen { overlay = null }
-        return
-    }
-    if (overlay == "about") {
-        AboutDeveloperScreen { overlay = null }
-        return
-    }
-    if (showQuota) {
-        ManagerQuotaScreen(store) { showQuota = false }
-        return
-    }
-
-    if (openReport != null) {
-        StudentReportScreen(
-            report = openReport,
-            managerName = state.managerName,
-            schoolName = state.schoolName,
-            onBack = { openStudentKey = null }
+    if (showExitDialog) {
+        ExitDialog(
+            onDismiss = { showExitDialog = false },
+            onBackupAndExit = {
+                showExitDialog = false
+                pendingExitAfterBackup = true
+                exportLauncher.launch("AmozeshYar-manager-backup-${Jalali.todayIso()}.json")
+            },
+            onExit = {
+                showExitDialog = false
+                (context as? Activity)?.finish()
+            }
         )
+    }
+
+    if (overlay == "theme") { ThemeSettingsScreen { overlay = null }; return }
+    if (overlay == "about") { AboutDeveloperScreen { overlay = null }; return }
+    if (showQuota) { ManagerQuotaScreen(store) { showQuota = false }; return }
+    if (openReport != null) {
+        StudentReportScreen(report = openReport, managerName = state.managerName, schoolName = state.schoolName, onBack = { openStudentKey = null })
         return
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            AppTopBar(
-                title = state.managerName.ifBlank { "آموزش‌یار مدیر" },
-                subtitle = state.schoolName.ifBlank { "پنل مدیریت • فقط خواندنی" },
-                avatarName = state.managerName,
-                online = false,
-                onAction = { tab = 3 }
-            )
-        },
-        bottomBar = {
-            ManagerBottomBar(tab) { tab = it }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(modifier = Modifier.width(320.dp)) {
+                Spacer(Modifier.height(12.dp))
+                Text("منوی مدیر", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                NavigationDrawerItem(label = { Text("خانه") }, selected = tab == 0, onClick = { tab = 0; closeDrawer() }, icon = { Icon(Icons.Filled.Home, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+                NavigationDrawerItem(label = { Text("فراگیران") }, selected = tab == 1, onClick = { tab = 1; closeDrawer() }, icon = { Icon(Icons.Filled.Person, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+                NavigationDrawerItem(label = { Text("گزارش‌ها") }, selected = tab == 2, onClick = { tab = 2; closeDrawer() }, icon = { Icon(Icons.Filled.Assessment, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+                NavigationDrawerItem(label = { Text("قرارها و هماهنگی") }, selected = tab == 3, onClick = { tab = 3; closeDrawer() }, icon = { Icon(Icons.Filled.DateRange, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+                NavigationDrawerItem(label = { Text("بیشتر / تنظیمات") }, selected = tab == 4, onClick = { tab = 4; closeDrawer() }, icon = { Icon(Icons.Filled.List, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                NavigationDrawerItem(label = { Text("ورود فایل استاد") }, selected = false, onClick = { closeDrawer(); importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }, icon = { Icon(Icons.Filled.Refresh, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+                NavigationDrawerItem(label = { Text("تم و رنگ‌ها") }, selected = false, onClick = { overlay = "theme"; closeDrawer() }, icon = { Icon(Icons.Filled.Palette, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+                NavigationDrawerItem(label = { Text("قفل نرم‌افزار") }, selected = false, onClick = { closeDrawer(); onOpenLock() }, icon = { Icon(Icons.Filled.Lock, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+                NavigationDrawerItem(label = { Text("درباره برنامه") }, selected = false, onClick = { overlay = "about"; closeDrawer() }, icon = { Icon(Icons.Filled.Info, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+            }
         }
-    ) { padding ->
-        Box(
-            Modifier
-                .padding(padding)
-                .fillMaxSize()
-        ) {
-            when (tab) {
-                0 -> ManagerHome(
-                    imports = state.imports,
-                    reports = reports,
-                    onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    onStudents = { tab = 1 },
-                    onOpenStudent = { openStudentKey = it }
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                AppTopBar(
+                    title = when (tab) { 0 -> "خانه مدیر"; 1 -> "فراگیران"; 2 -> "گزارش‌ها"; 3 -> "قرارها و هماهنگی"; else -> "بیشتر" },
+                    subtitle = state.schoolName.ifBlank { "پنل مدیریت • فقط خواندنی" },
+                    avatarName = state.managerName,
+                    online = CloudSync.isValidCode(state.connectCode),
+                    onMenu = { scope.launch { drawerState.open() } }
                 )
-                1 -> ManagerStudents(
-                    reports = reports,
-                    onOpenStudent = { openStudentKey = it },
-                    onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
-                )
-                2 -> ManagerReports(imports = state.imports, reports = reports)
-                else -> ManagerMore(
-                    store = store,
-                    state = state,
-                    onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    onEditProfile = { showProfile = true },
-                    onSwitchRole = onSwitchRole,
-                    onOpenActivation = onOpenActivation,
-                    onOpenLock = onOpenLock,
-                    onOpenQuota = { showQuota = true },
-                    onOpenTheme = { overlay = "theme" },
-                    onOpenAbout = { overlay = "about" }
-                )
+            }
+        ) { padding ->
+            Box(Modifier.padding(padding).fillMaxSize()) {
+                when (tab) {
+                    0 -> ManagerHome(
+                        state = state,
+                        reports = reports,
+                        onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onStudents = { tab = 1 },
+                        onReports = { tab = 2 },
+                        onAppointments = { tab = 3 },
+                        onQuota = { showQuota = true },
+                        onOpenStudent = { openStudentKey = it }
+                    )
+                    1 -> ManagerStudents(
+                        reports = reports,
+                        onOpenStudent = { openStudentKey = it },
+                        onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                    )
+                    2 -> ManagerReports(imports = state.imports, reports = reports)
+                    3 -> AppointmentsScreen(
+                        role = "manager",
+                        myName = state.managerName.ifBlank { "مدیر" },
+                        appointments = state.appointments.toList(),
+                        connectCode = state.connectCode,
+                        lastSync = state.lastSync,
+                        onSetCode = { code ->
+                            store.update { it.connectCode = code; it.lastSync = 0L }
+                        },
+                        onUpsert = { appointment ->
+                            store.update { s ->
+                                val index = s.appointments.indexOfFirst { it.id == appointment.id }
+                                if (appointment.deleted) {
+                                    if (index >= 0) s.appointments.removeAt(index)
+                                } else if (index >= 0) {
+                                    s.appointments[index] = appointment
+                                } else {
+                                    s.appointments.add(appointment)
+                                }
+                            }
+                        },
+                        onMergeRemote = { remote, newest ->
+                            store.update { s ->
+                                CloudSync.mergeInto(s.appointments, remote)
+                                if (newest > s.lastSync) s.lastSync = newest
+                            }
+                        }
+                    )
+                    else -> ManagerMore(
+                        store = store,
+                        state = state,
+                        onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onEditProfile = { showProfile = true },
+                        onSwitchRole = onSwitchRole,
+                        onOpenActivation = onOpenActivation,
+                        onOpenLock = onOpenLock,
+                        onOpenQuota = { showQuota = true },
+                        onOpenTheme = { overlay = "theme" },
+                        onOpenAbout = { overlay = "about" }
+                    )
+                }
             }
         }
     }
@@ -228,10 +345,7 @@ fun ManagerApp(
             school = state.schoolName,
             onDismiss = { showProfile = false },
             onSave = { name, school ->
-                store.update {
-                    it.managerName = name
-                    it.schoolName = school
-                }
+                store.update { it.managerName = name; it.schoolName = school }
                 showProfile = false
             }
         )
@@ -239,35 +353,26 @@ fun ManagerApp(
 }
 
 @Composable
-private fun ManagerBottomBar(selected: Int, onSelect: (Int) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-        val items = listOf(
-            Triple("خانه", Icons.Filled.Home, 0),
-            Triple("فراگیران", Icons.Filled.List, 1),
-            Triple("گزارش‌ها", Icons.Filled.Assessment, 2),
-            Triple("بیشتر", Icons.Filled.Person, 3)
-        )
-        items.forEach { (label, icon, index) ->
-            NavigationBarItem(
-                selected = selected == index,
-                onClick = { onSelect(index) },
-                icon = { Icon(icon, contentDescription = label) },
-                label = { Text(label) }
-            )
-        }
-    }
-}
-
-@Composable
 private fun ManagerHome(
-    imports: List<ImportedTeacher>,
+    state: ManagerState,
     reports: List<StudentReport>,
     onImport: () -> Unit,
     onStudents: () -> Unit,
+    onReports: () -> Unit,
+    onAppointments: () -> Unit,
+    onQuota: () -> Unit,
     onOpenStudent: (String) -> Unit
 ) {
+    val imports = state.imports
     val totalClasses = imports.sumOf { it.classes.size }
     val overall = averageOrNull(reports.mapNotNull { it.average })
+    val schools = imports.groupBy { it.schoolName.ifBlank { "آموزشگاه" } }
+        .map { (name, list) -> "$name: ${toFa(list.sumOf { it.classes.size })} کلاس" }
+        .take(4)
+    val classLines = imports.flatMap { t -> t.classes.map { cls -> "${cls.subject.firstOrNull() ?: 'ک'.toString()} ${cls.name}: ${toFa(cls.students.size)} نفر" } }.take(4)
+    val teacherLines = imports.map { t -> "${t.teacherName.ifBlank { "استاد" }}: ${toFa(t.classes.size)} کلاس" }.take(4)
+    val avgLines = reports.filter { it.average != null }.sortedByDescending { it.average }.take(4)
+        .map { "${it.name}: ${toFa(format1(it.average!!))}" }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -284,25 +389,54 @@ private fun ManagerHome(
         item {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCard(toFa(imports.size), "استاد", Icons.Filled.Person, Color(0xFF4F46E5), Modifier.weight(1f))
-                    StatCard(toFa(reports.size), "فراگیر", Icons.Filled.School, Color(0xFF0891B2), Modifier.weight(1f))
+                    ManagerFlipCard(
+                        frontValue = toFa(state.imports.size),
+                        frontLabel = "اساتید",
+                        emoji = "👨‍🏫",
+                        gradient = listOf(Color(0xFF7A1F2B), Color(0xFFD65A5A)),
+                        backLines = teacherLines,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ManagerFlipCard(
+                        frontValue = toFa(reports.size),
+                        frontLabel = "فراگیران",
+                        emoji = "🎓",
+                        gradient = listOf(Color(0xFF0F766E), Color(0xFF34D399)),
+                        backLines = classLines,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCard(toFa(totalClasses), "کلاس", Icons.Filled.List, Color(0xFFD97706), Modifier.weight(1f))
-                    StatCard(overall?.let { toFa(format1(it)) } ?: "—", "میانگین کل", Icons.Filled.Assessment, Color(0xFFDB2777), Modifier.weight(1f))
+                    ManagerFlipCard(
+                        frontValue = toFa(totalClasses),
+                        frontLabel = "کلاس‌ها",
+                        emoji = "🏫",
+                        gradient = listOf(Color(0xFFB45309), Color(0xFFF59E0B)),
+                        backLines = schools,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ManagerFlipCard(
+                        frontValue = overall?.let { toFa(format1(it)) } ?: "—",
+                        frontLabel = "میانگین کل",
+                        emoji = "📊",
+                        gradient = listOf(Color(0xFF1D4ED8), Color(0xFF38BDF8)),
+                        backLines = avgLines,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
         item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ManagerQuickAction("ایمپورت پشتیبان", "📥", Modifier.weight(1f), onImport)
-                ManagerQuickAction("کارنامه فراگیران", "📊", Modifier.weight(1f), onStudents)
+                ThinManagerRow("ایمپورت پشتیبان استاد", "دریافت فایل پشتیبان JSON", "📥", onImport)
+                ThinManagerRow("فراگیران", "جست‌وجوی کارنامه و مشاهده نمرات", "👥", onStudents)
+                ThinManagerRow("گزارش‌ها", "مقایسه و تحلیل کلاس‌ها و اساتید", "📈", onReports)
+                ThinManagerRow("قرارها و هماهنگی", "پیگیری جلسات و تماس‌ها", "📅", onAppointments)
+                ThinManagerRow("سهمیه و کد استاد", "مدیریت ظرفیت و صدور کد فعال‌سازی", "🔑", onQuota)
             }
         }
         item {
@@ -336,6 +470,92 @@ private fun ManagerHome(
             items(top, key = { it.key }) { report ->
                 StudentRow(report = report, onClick = { onOpenStudent(report.key) })
             }
+        }
+    }
+}
+
+@Composable
+private fun ManagerFlipCard(
+    frontValue: String,
+    frontLabel: String,
+    emoji: String,
+    gradient: List<Color>,
+    backLines: List<String>,
+    modifier: Modifier = Modifier
+) {
+    var flipped by remember { mutableStateOf(false) }
+    val rotation by animateFloatAsState(
+        targetValue = if (flipped) 180f else 0f,
+        animationSpec = tween(durationMillis = 380),
+        label = "manager-flip-$frontLabel"
+    )
+    Card(
+        modifier = modifier
+            .height(132.dp)
+            .graphicsLayer {
+                rotationY = rotation
+                cameraDistance = 12f * density
+            }
+            .clickable { flipped = !flipped },
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(gradient))
+                .padding(12.dp)
+        ) {
+            if (rotation <= 90f) {
+                Column(
+                    Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(emoji, fontSize = 24.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(frontValue, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = Color.White, textAlign = TextAlign.Center)
+                    Text(frontLabel, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.95f), textAlign = TextAlign.Center)
+                }
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationY = 180f },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(frontLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    backLines.take(4).forEach { line ->
+                        Text(line, style = MaterialTheme.typography.bodySmall, color = Color.White, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThinManagerRow(title: String, subtitle: String, emoji: String, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(emoji, fontSize = 20.sp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Right)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Right, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Filled.ArrowBack, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = 180f })
         }
     }
 }

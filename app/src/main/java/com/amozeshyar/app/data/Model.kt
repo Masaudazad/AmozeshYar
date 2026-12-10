@@ -373,6 +373,16 @@ fun examEquivalent20(raw: Double, max: Double): Double {
     return (raw / max.coerceAtLeast(1.0)) * 20.0
 }
 
+fun roundToQuarter(value: Double): Double {
+    val clamped = value.coerceIn(0.0, 20.0)
+    return (kotlin.math.round(clamped * 4.0) / 4.0).coerceIn(0.0, 20.0)
+}
+
+fun formatScore2(value: Double?): String {
+    if (value == null) return "—"
+    return String.format(java.util.Locale.US, "%.2f", value)
+}
+
 data class ContinuousScore(
     val average20: Double?,
     val positives: Int,
@@ -382,7 +392,9 @@ data class ContinuousScore(
     val manualScore: Double?,
     val mode: String = "auto",
     val behaviorDeduction: Double = 0.0,
-    val absenceDeduction: Double = 0.0
+    val absenceDeduction: Double = 0.0,
+    val absenceCount: Int = 0,
+    val countedAbsences: Int = 0
 )
 
 fun defaultAcademicBaseDate(todayIso: String = Jalali.todayIso()): String {
@@ -411,17 +423,19 @@ fun ClassRoom.continuousFor(studentId: String, term: String): ContinuousScore {
         grades[exam.id]?.get(studentId)?.let { examEquivalent20(it, exam.max) }
     }
     val positiveCount = positivesFor(studentId, term)
-    val average = values.takeIf { it.isNotEmpty() }?.average()
+    val average = values.takeIf { it.isNotEmpty() }?.let { roundToQuarter(it.average()) }
     val (from, to) = termDateRange(term)
     val behaviorDeduction = behaviors.count { it.studentId == studentId && it.kind == "negative" && it.date >= from && it.date <= to } * 0.25
-    val absenceDeduction = attendance.count { it.studentId == studentId && it.status == "absent" && it.date >= from && it.date <= to } * 0.25
+    val absenceCount = attendance.count { it.studentId == studentId && it.status == "absent" && it.date >= from && it.date <= to }
+    val countedAbsences = (absenceCount - 3).coerceAtLeast(0)
+    val absenceDeduction = countedAbsences * 0.25
     val auto = if (average == null && positiveCount == 0 && behaviorDeduction == 0.0 && absenceDeduction == 0.0) {
         null
     } else {
-        ((average ?: 0.0) + positiveCount * 0.25 - behaviorDeduction - absenceDeduction).coerceIn(0.0, 20.0)
+        roundToQuarter(((average ?: 0.0) + positiveCount * 0.25 - behaviorDeduction - absenceDeduction).coerceIn(0.0, 20.0))
     }
     val mode = continuousMode(studentId, term)
-    val manual = continuousManualScore(studentId, term)
+    val manual = continuousManualScore(studentId, term)?.let { roundToQuarter(it) }
     val score = if (mode == "manual") manual else auto
-    return ContinuousScore(average, positiveCount, score, values.size, auto, manual, mode, behaviorDeduction, absenceDeduction)
+    return ContinuousScore(average, positiveCount, score, values.size, auto, manual, mode, behaviorDeduction, absenceDeduction, absenceCount, countedAbsences)
 }

@@ -81,6 +81,8 @@ import com.amozeshyar.app.data.Student
 import com.amozeshyar.app.data.StudentLeave
 import com.amozeshyar.app.data.TeacherState
 import com.amozeshyar.app.data.examEquivalent20
+import com.amozeshyar.app.data.formatScore2
+import com.amozeshyar.app.data.roundToQuarter
 import com.amozeshyar.app.data.uid
 import com.amozeshyar.app.util.Jalali
 import com.amozeshyar.app.util.toFa
@@ -293,11 +295,11 @@ fun StudentProfileScreen(
                 val scores = currentClass.exams.mapNotNull { exam ->
                     currentClass.grades[exam.id]?.get(student.id)?.let { examEquivalent20(it, exam.max) }
                 }
-                val average = if (scores.isEmpty()) null else scores.average()
+                val average = if (scores.isEmpty()) null else roundToQuarter(scores.average())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SummaryBox("غیبت", toFa(absences), Modifier.weight(1f))
                     SummaryBox("تأخیر", toFa(lates), Modifier.weight(1f))
-                    SummaryBox("میانگین از ۲۰", average?.let { toFa(String.format("%.2f", it)) } ?: "—", Modifier.weight(1f))
+                    SummaryBox("میانگین از ۲۰", average?.let { toFa(formatScore2(it)) } ?: "—", Modifier.weight(1f))
                 }
             }
 

@@ -98,6 +98,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -188,6 +192,7 @@ fun TeacherApp(
         store.update { it.ensureSchools() }
         ExamReminderScheduler.ensureChannel(context)
         ExamReminderScheduler.rescheduleSaved(context)
+        runCatching { com.amozeshyar.app.data.HolidayRepo.ensureYear(context, Jalali.todayIso()) }
         if (store.value.classes.any { it.exams.isNotEmpty() }) {
             requestNotificationPermissionIfNeeded()
         }
@@ -269,29 +274,16 @@ fun TeacherApp(
     }
 
     if (showExitDialog) {
-        AlertDialog(
-            onDismissRequest = { showExitDialog = false },
-            title = { Text("خروج از برنامه", fontWeight = FontWeight.Bold) },
-            text = { Text("قبل از خروج می‌توانید از اطلاعات پشتیبان بگیرید. کدام گزینه را انتخاب می‌کنید؟") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showExitDialog = false
-                        pendingExitAfterBackup = true
-                        exportLauncher.launch(TeacherBackupIO.fileName(store.value))
-                    }
-                ) { Text("ذخیره با پشتیبان‌گیری") }
+        ExitDialog(
+            onDismiss = { showExitDialog = false },
+            onBackupAndExit = {
+                showExitDialog = false
+                pendingExitAfterBackup = true
+                exportLauncher.launch(TeacherBackupIO.fileName(store.value))
             },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { showExitDialog = false }) { Text("ادامه کار") }
-                    TextButton(
-                        onClick = {
-                            showExitDialog = false
-                            (context as? Activity)?.finish()
-                        }
-                    ) { Text("خروج بدون پشتیبان") }
-                }
+            onExit = {
+                showExitDialog = false
+                (context as? Activity)?.finish()
             }
         )
     }
@@ -834,11 +826,28 @@ private fun TeacherHome(
         .flatMap { classroom -> classroom.exams.map { classroom to it } }
         .filter { it.second.date >= today }
         .sortedBy { it.second.date }
-        .take(3)
+        .take(4)
+    val schoolSummary = state.schools.map { school ->
+        val count = state.classes.count { it.schoolId == school.id }
+        "${school.name}: ${toFa(count)} کلاس"
+    }.filter { !it.contains(": ۰ کلاس") }.ifEmpty {
+        listOf("بدون آموزشگاه: ${toFa(state.classes.count { it.schoolId.isBlank() })} کلاس")
+            .filter { state.classes.any { it.schoolId.isBlank() } }
+    }
+    val studentSummary = classes.map { classroom ->
+        val prefix = classroom.subject.trim().firstOrNull()?.toString() ?: classroom.name.trim().firstOrNull()?.toString() ?: "ک"
+        val code = classroom.name.trim().split(" ").lastOrNull().orEmpty().ifBlank { classroom.name.takeLast(4) }
+        "$prefix ${code}: ${toFa(classroom.students.size)}نفر"
+    }
+    val examSummary = upcomingExams.map { (classroom, exam) ->
+        val prefix = classroom.subject.trim().firstOrNull()?.toString() ?: classroom.name.trim().firstOrNull()?.toString() ?: "ک"
+        val code = classroom.name.trim().split(" ").lastOrNull().orEmpty().ifBlank { classroom.name.takeLast(4) }
+        "$prefix ${code} • ${Jalali.faJalali(exam.date)}"
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 96.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
@@ -849,102 +858,53 @@ private fun TeacherHome(
             )
         }
         item {
-            Column(Modifier.padding(horizontal = 16.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HomeStatCard(
-                        toFa(classes.size),
-                        "کلاس",
-                        Icons.Filled.School,
-                        Color(0xFF2563EB),
-                        Modifier.weight(1f)
+                    FlipStatCard(
+                        frontValue = toFa(classes.size),
+                        frontLabel = "کلاس",
+                        icon = Icons.Filled.School,
+                        gradient = listOf(Color(0xFF7A1F2B), Color(0xFFD65A5A)),
+                        backLines = schoolSummary.ifEmpty { listOf("آموزشگاهی ثبت نشده") },
+                        modifier = Modifier.weight(1f)
                     )
-                    HomeStatCard(
-                        toFa(studentsCount),
-                        "فراگیر",
-                        Icons.Filled.Person,
-                        Color(0xFF059669),
-                        Modifier.weight(1f)
+                    FlipStatCard(
+                        frontValue = toFa(studentsCount),
+                        frontLabel = "فراگیر",
+                        icon = Icons.Filled.Person,
+                        gradient = listOf(Color(0xFF0F766E), Color(0xFF34D399)),
+                        backLines = studentSummary.ifEmpty { listOf("فراگیری ثبت نشده") },
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HomeStatCard(
-                        toFa(todayAppointments.size),
-                        "قرار امروز",
-                        Icons.Filled.DateRange,
-                        Color(0xFFD97706),
-                        Modifier.weight(1f)
+                    FlipStatCard(
+                        frontValue = toFa(upcomingExams.size),
+                        frontLabel = "آزمون‌های نزدیک",
+                        icon = Icons.Filled.Assignment,
+                        gradient = listOf(Color(0xFFB45309), Color(0xFFF59E0B)),
+                        backLines = examSummary.ifEmpty { listOf("آزمون نزدیکی ثبت نشده") },
+                        modifier = Modifier.weight(1f)
                     )
-                    HomeStatCard(
-                        toFa(pending),
-                        "در انتظار تأیید",
-                        Icons.Filled.Notifications,
-                        Color(0xFF7C3AED),
-                        Modifier.weight(1f)
+                    FlipStatCard(
+                        frontValue = toFa(todayAppointments.size),
+                        frontLabel = "قرار امروز",
+                        icon = Icons.Filled.DateRange,
+                        gradient = listOf(Color(0xFF1D4ED8), Color(0xFF38BDF8)),
+                        backLines = listOf("به‌زودی"),
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
         item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickAction(
-                    title = "مدیریت کلاس‌ها",
-                    emoji = "📚",
-                    color = Color(0xFF2563EB),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenClasses
-                )
-                QuickAction(
-                    title = "برنامه هفتگی",
-                    emoji = "🗓",
-                    color = Color(0xFF0891B2),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenSchedule
-                )
-            }
-        }
-        item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickAction(
-                    title = "گزارش رفتار",
-                    emoji = "📝",
-                    color = Color(0xFFD97706),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenBehaviors
-                )
-                QuickAction(
-                    title = "آزمون‌ها",
-                    emoji = "📊",
-                    color = Color(0xFF7C3AED),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenExams
-                )
-            }
-        }
-        item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickAction(
-                    title = "قرار جدید",
-                    emoji = "📅",
-                    color = Color(0xFF059669),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenAppointments
-                )
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("دسترسی سریع")
+                ThinActionRow("مدیریت کلاس‌ها", "مدیریت آموزشگاه‌ها و کلاس‌ها", "📚", onOpenClasses)
+                ThinActionRow("برنامه هفتگی", "مشاهده و ویرایش زنگ‌ها", "🗓", onOpenSchedule)
+                ThinActionRow("گزارش رفتار", "ثبت و بررسی رفتار فراگیران", "📝", onOpenBehaviors)
+                ThinActionRow("آزمون‌ها", "ورود آزمون و نمره‌دهی", "📊", onOpenExams)
+                ThinActionRow("قرارها / قرار جدید", "هماهنگی و قرارهای ثبت‌شده", "📅", onOpenAppointments)
             }
         }
         item {
@@ -1027,6 +987,93 @@ private fun TeacherHome(
 }
 
 @Composable
+private fun FlipStatCard(
+    frontValue: String,
+    frontLabel: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    gradient: List<Color>,
+    backLines: List<String>,
+    modifier: Modifier = Modifier
+) {
+    var flipped by remember { mutableStateOf(false) }
+    val rotation by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (flipped) 180f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 380),
+        label = "flip-$frontLabel"
+    )
+    Card(
+        modifier = modifier
+            .height(132.dp)
+            .graphicsLayer {
+                rotationY = rotation
+                cameraDistance = 12f * density
+            }
+            .clickable { flipped = !flipped },
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(gradient))
+                .padding(12.dp)
+        ) {
+            if (rotation <= 90f) {
+                Column(
+                    Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text(frontValue, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = Color.White, textAlign = TextAlign.Center)
+                    Text(frontLabel, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.95f), textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(6.dp))
+                    Text("برای جزئیات لمس کنید", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f), textAlign = TextAlign.Center)
+                }
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationY = 180f },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(frontLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    backLines.take(4).forEach { line ->
+                        Text(line, style = MaterialTheme.typography.bodySmall, color = Color.White, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThinActionRow(title: String, subtitle: String, emoji: String, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(emoji, fontSize = 20.sp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Right)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Right, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Filled.ArrowBack, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = 180f })
+        }
+    }
+}
+
 private fun HomeStatCard(
     value: String,
     label: String,

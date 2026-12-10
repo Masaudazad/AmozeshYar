@@ -474,9 +474,12 @@ fun JalaliDateField(
     label: String,
     iso: String,
     onChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    warnOnHoliday: Boolean = true
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var show by remember { mutableStateOf(false) }
+    var pendingHoliday by remember { mutableStateOf<Pair<String, String>?>(null) }
     Column(modifier) {
         Text(
             label,
@@ -503,9 +506,31 @@ fun JalaliDateField(
         JalaliDatePickerDialog(
             initialIso = iso,
             onDismiss = { show = false },
-            onConfirm = {
-                onChange(it)
+            onConfirm = { picked ->
                 show = false
+                val holidayName = if (warnOnHoliday) com.amozeshyar.app.data.HolidayRepo.holidayName(context, picked) else null
+                if (holidayName != null) {
+                    pendingHoliday = picked to holidayName
+                } else {
+                    onChange(picked)
+                }
+            }
+        )
+    }
+    val pending = pendingHoliday
+    if (pending != null) {
+        AlertDialog(
+            onDismissRequest = { pendingHoliday = null },
+            title = { Text("روز تعطیل", fontWeight = FontWeight.Bold) },
+            text = { Text("این روز ${pending.second} / تعطیل رسمی است. آیا مطمئنید ادامه می‌دهید؟") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onChange(pending.first)
+                    pendingHoliday = null
+                }) { Text("بله، ادامه") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingHoliday = null }) { Text("انصراف") }
             }
         )
     }
@@ -657,6 +682,42 @@ fun shareText(context: Context, text: String) {
         putExtra(Intent.EXTRA_TEXT, text)
     }
     context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری"))
+}
+
+@Composable
+fun ExitDialog(
+    onDismiss: () -> Unit,
+    onBackupAndExit: () -> Unit,
+    onExit: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("خروج از برنامه", fontWeight = FontWeight.Bold) },
+        text = { Text("قبل از خروج می‌توانید از اطلاعات پشتیبان بگیرید.") },
+        confirmButton = {},
+        dismissButton = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onBackupAndExit,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A), contentColor = Color.White)
+                ) { Text("خروج با پشتیبان‌گیری") }
+                Button(
+                    onClick = onExit,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White)
+                ) { Text("خروج بدون پشتیبان‌گیری") }
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB), contentColor = Color.White)
+                ) { Text("ادامه کار") }
+            }
+        }
+    )
 }
 
 fun relativeTime(millis: Long): String {

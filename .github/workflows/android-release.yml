@@ -68,8 +68,8 @@ jobs:
             find app/build/outputs -maxdepth 5 -type f >&2 || true
             exit 1
           fi
-          cp "$TEACHER_APK" dist/AmozeshYar-5.5.0-native-release.apk
-          cp "$MANAGER_APK" dist/AmozeshYar-Manager-5.5.0-native-release.apk
+          cp "$TEACHER_APK" dist/AmozeshYar-5.6.0-native-release.apk
+          cp "$MANAGER_APK" dist/AmozeshYar-Manager-5.6.0-native-release.apk
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
           BUILD_TOOLS="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/34.0.0 2>/dev/null | head -1)"
           if [ -n "$BUILD_TOOLS" ] && [ -x "$BUILD_TOOLS/apksigner" ]; then
@@ -98,14 +98,14 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v5.5.0-native
-          name: آموزشیار ۵.۵ — نسخه Native (استاد و مدیریت)
+          tag_name: v5.6.0-native
+          name: آموزشیار ۵.۶ — نسخه Native (استاد و مدیریت)
           body: |
             دو اپلیکیشن امضاشده و Release — بازنویسی کامل با Kotlin و Jetpack Compose.
 
             - نسخه استاد: `com.amozeshyar.app` — آموزشیار
             - نسخه مدیریت: `com.amozeshyar.manager` — آموزشیار (مدیریت)
-            - نسخه: `5.5.0` (versionCode 550)
+            - نسخه: `5.6.0` (versionCode 560)
             - نوع: Release امضاشده، غیرقابل‌اشکال‌زدایی
             - حداقل اندروید: 7.0 (API 24)
 
@@ -161,8 +161,8 @@ jobs:
 
             > نسخه iOS در این محیط قابل ساخت و امضا نیست (نیازمند macOS، Xcode و حساب Apple). کد مشترک Compose قابل انتقال است، اما خروجی iOS در مراحل بعدی و با دسترسی به macOS ساخته می‌شود.
           files: |
-            dist/AmozeshYar-5.5.0-native-release.apk
-            dist/AmozeshYar-Manager-5.5.0-native-release.apk
+            dist/AmozeshYar-5.6.0-native-release.apk
+            dist/AmozeshYar-Manager-5.6.0-native-release.apk
             dist/SHA256SUMS.txt
           generate_release_notes: false
         env:

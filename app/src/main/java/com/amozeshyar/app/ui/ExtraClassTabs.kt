@@ -749,7 +749,7 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 Text(
-                    "خودکار: میانگین معادل ۲۰ + مثبت/منفی + اثر رفتار منفی و غیبت غیرموجه (۰٫۲۵). می‌توانید دستی هم وارد کنید.",
+                    "خودکار: میانگین معادل ۲۰ + مثبت/منفی + اثر رفتار منفی و غیبت غیرموجه (از غیبت چهارم، هر جلسه ۰٫۲۵-). نمره نهایی تا ۲ رقم اعشار و روی پله‌های ۰٫۲۵ گرد می‌شود.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -812,7 +812,7 @@ fun TermsTab(store: JsonStore<TeacherState>, classroom: ClassRoom, onOpenExam: (
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "میانگین: ${continuous.average20?.let { toFa(formatNumber(it)) } ?: "—"} • آزمون: ${toFa(continuous.examCount)} • مثبت/منفی: ${toFa(continuous.positives)} • رفتار منفی: -${toFa(formatNumber(continuous.behaviorDeduction))} • غیبت غیرموجه: -${toFa(formatNumber(continuous.absenceDeduction))}",
+                                "میانگین: ${continuous.average20?.let { toFa(com.amozeshyar.app.data.formatScore2(it)) } ?: "—"} • آزمون: ${toFa(continuous.examCount)} • مثبت/منفی: ${toFa(continuous.positives)} • رفتار منفی: -${toFa(com.amozeshyar.app.data.formatScore2(continuous.behaviorDeduction))} • غیبت غیرموجه: ${toFa(continuous.absenceCount)} (کسر از ${toFa(continuous.countedAbsences)}) -${toFa(com.amozeshyar.app.data.formatScore2(continuous.absenceDeduction))}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
